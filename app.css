@@ -201,3 +201,18 @@ dialog.plein-ecran[open]{display:flex}
 #toast.visible{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media (min-width:900px){.onglets{max-width:760px;margin:0 auto 12px;border-radius:20px;border:1px solid var(--trait);bottom:0;padding-bottom:6px}}
+.actions.gauche{justify-content:flex-start;margin-top:12px}
+.actions.gauche .btn{margin-top:0}
+.tete-prop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 8px}
+.etat{font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;white-space:normal}
+.etat.sur{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.etat.proche{background:light-dark(#fff4d6,#3a3019);color:light-dark(#8a5a00,#ffcf6e)}
+.etat.absent{background:var(--surface2);color:var(--doux)}
+.proposition.incertaine{opacity:.72}
+.proposition.incertaine .champ,.proposition.incertaine .puces,.proposition.incertaine>.discret{display:none}
+#texte-colle{margin:6px 0 12px}
+.bandeau.consult{background:var(--surface)}
+.entete-ordo h2{font-size:17px}
+.entete-ordo .interrupteur{margin:6px 0 10px}
+.champs-med{display:grid;gap:10px;margin:0 0 8px}
+body.consultation .edition{display:none!important}

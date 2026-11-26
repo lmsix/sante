@@ -1,8 +1,8 @@
 import * as db from './db.js';
 import { SCHEMAS, MOMENTS, CHAMPS_URGENCE } from './schemas.js';
 import { $, $$, esc, aujourdhui, ajouterJours, dateFr, joursEntre, nombre, titreCase, compresserImage, urlBlob, oublierUrl, toast, confirmer, demander } from './outils.js';
-import { creerSauvegarde, restaurerSauvegarde, remettreFichier } from './sauvegarde.js';
-import { lireImage, extrairePropositions, motCle } from './ocr.js';
+import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi } from './sauvegarde.js';
+import { lireImage, lirePdf, extrairePropositions, extraireEntete, devinerMoments, distance } from './ocr.js';
 
 const vue = $('#vue');
 
@@ -72,7 +72,11 @@ function lireRoute() {
 
 export function aller(hash) { location.hash = hash; }
 
+let consultation = false;
+let sessionMdp = ''; // mot de passe de publication, gardé en mémoire le temps de la session
 async function rendre() {
+  consultation = (await db.reglage('role', 'principal')) === 'consultation';
+  document.body.classList.toggle('consultation', consultation);
   const { morceaux, params } = lireRoute();
   const [page, a, b] = morceaux;
   majOnglets(page || 'jour');
@@ -110,7 +114,7 @@ function entete(titre, { retour = null, action = null } = {}) {
   return `<header class="entete">
     ${retour ? `<a class="rond" href="${esc(retour)}" aria-label="Retour">${ico('retour')}</a>` : ''}
     <h1>${esc(titre)}</h1>
-    ${action ? `<a class="rond plein" href="${esc(action.href)}" aria-label="${esc(action.label)}">${ico(action.icone || 'ajouter')}</a>` : ''}
+    ${action ? `<a class="rond plein edition" href="${esc(action.href)}" aria-label="${esc(action.label)}">${ico(action.icone || 'ajouter')}</a>` : ''}
   </header>`;
 }
 
@@ -151,10 +155,11 @@ async function pageJour() {
   }
   const derniere = await db.reglage('derniereSauvegarde');
   const nbFiches = medicaments.length + ordonnances.length + vaccins.length;
-  if (nbFiches && (!derniere || joursEntre(derniere.slice(0, 10), jour) > 30)) {
+  if (!consultation && nbFiches && (!derniere || joursEntre(derniere.slice(0, 10), jour) > 30)) {
     alertes.push({ cls: 'fort', txt: derniere ? `Dernière sauvegarde le ${dateFr(derniere)} : pense à en refaire une.` : 'Aucune sauvegarde pour l’instant : fais-en une pour ne rien perdre.', href: '#/sauvegarde' });
   }
   const installee = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const publieLe = consultation ? await db.reglage('publieLe') : null;
 
   const ligne = (t, moment) => {
     const m = meds[t.medicamentId] || {};
@@ -169,11 +174,12 @@ async function pageJour() {
 
   vue.innerHTML = `
     <header class="entete jour"><div><p class="sur">${esc(dateFr(jour, true))}</p><h1>Aujourd’hui</h1></div></header>
+    ${consultation ? `<aside class="bandeau consult">Données du PC du <b>${esc(publieLe ? dateFr(publieLe) : '?')}</b>. <a href="#/sauvegarde">Mettre à jour</a></aside>` : ''}
     ${!installee ? `<aside class="bandeau">Pour l’installer : touche <b>Partager</b> dans Safari, puis <b>Sur l’écran d’accueil</b>, en laissant « Ouvrir comme app web » activé.</aside>` : ''}
     ${total ? `<section class="progression"><div class="jauge"><span style="width:${Math.round(nbFaites / total * 100)}%"></span></div><p><b>${nbFaites}</b> prise${nbFaites > 1 ? 's' : ''} sur ${total}</p></section>` : ''}
     ${groupes.map(g => `<section class="groupe"><h2>${esc(g.l)}</h2><ul class="prises">${g.items.map(t => ligne(t, g.v)).join('')}</ul></section>`).join('')}
     ${sansMoment.length ? `<section class="groupe"><h2>Traitements en cours sans horaire</h2><ul class="prises">${sansMoment.map(t => ligne(t, 'besoin')).join('')}</ul></section>` : ''}
-    ${!actifs.length ? `<section class="vide-etat">${ico('pilule', 'grand')}<h2>Aucun traitement en cours</h2><p>Ajoute une ordonnance : tu pourras la photographier et laisser l’app lire les médicaments.</p><a class="btn" href="#/modifier/ordonnances/nouveau">Ajouter une ordonnance</a></section>` : ''}
+    ${!actifs.length ? `<section class="vide-etat">${ico('pilule', 'grand')}<h2>Aucun traitement en cours</h2><p>Ajoute une ordonnance : tu pourras la photographier et laisser l’app lire les médicaments.</p><a class="btn edition" href="#/modifier/ordonnances/nouveau">Ajouter une ordonnance</a></section>` : ''}
     ${alertes.length ? `<section class="groupe"><h2>À surveiller</h2><ul class="liste">${alertes.map(a => `<li><a class="alerte ${a.cls}" href="${esc(a.href)}">${esc(a.txt)}</a></li>`).join('')}</ul></section>` : ''}`;
 
   $$('[data-prise]', vue).forEach(b => b.addEventListener('click', async () => {
@@ -260,7 +266,7 @@ async function pageListe(type, params) {
   const vide = !d[type].length;
   vue.innerHTML = `${entete(s.titre, { retour: ['medicaments', 'traitements', 'vaccins'].includes(type) ? '#/plus' : null, action: { href: `#/modifier/${type}/nouveau`, label: `Ajouter un ${s.singulier}` } })}
     ${!vide ? `<form class="recherche" role="search"><input type="search" name="q" placeholder="Rechercher" value="${esc(params.q || '')}" aria-label="Rechercher"></form>` : ''}
-    ${vide ? `<section class="vide-etat">${ico(s.icone, 'grand')}<h2>Rien pour l’instant</h2><a class="btn" href="#/modifier/${type}/nouveau">Ajouter un ${esc(s.singulier)}</a></section>` : contenu || '<p class="discret centre">Aucun résultat.</p>'}`;
+    ${vide ? `<section class="vide-etat">${ico(s.icone, 'grand')}<h2>Rien pour l’instant</h2><a class="btn edition" href="#/modifier/${type}/nouveau">Ajouter un ${esc(s.singulier)}</a></section>` : contenu || '<p class="discret centre">Aucun résultat.</p>'}`;
 
   const f = $('.recherche', vue);
   if (f) {
@@ -289,9 +295,9 @@ async function blocDocuments(type, id, { lecture = false } = {}) {
       <button class="apercu" data-voir-doc="${esc(d.id)}" aria-label="Afficher ${esc(d.nom || 'le document')}">
         ${d.mime === 'application/pdf' ? `<span class="pdf">PDF</span>` : `<img src="${urlBlob(d)}" alt="">`}</button>
       <figcaption>${esc(d.nom || '')}</figcaption>
-      ${lecture && d.mime !== 'application/pdf' ? `<a class="btn petit" href="#/lecture/${esc(id)}/${esc(d.id)}">${ico('lire')} Lire les médicaments</a>` : ''}
+      ${lecture ? `<a class="btn petit edition" href="#/lecture/${esc(id)}/${esc(d.id)}">${ico('lire')} Lire les médicaments</a>` : ''}
     </figure>`).join('')}
-    <label class="ajout-doc">${ico('ajouter')}<span>Ajouter une photo ou un PDF</span>
+    <label class="ajout-doc edition">${ico('ajouter')}<span>Ajouter une photo ou un PDF</span>
       <input type="file" accept="image/*,application/pdf" multiple data-ajout-doc="${esc(type)}|${esc(id)}" hidden></label></div></section>`;
 }
 
@@ -363,8 +369,8 @@ async function pageVoir(type, id) {
     corps = `<section class="carte"><p class="sur">${esc([o.generique, o.forme].filter(Boolean).join(' · '))}</p>
       <dl>${ligneInfo('Nom générique', esc(o.generique))}${ligneInfo('Dosage', esc(o.dosage))}${ligneInfo('Forme', esc(o.forme))}${ligneInfo('Notes', esc(o.notes).replace(/\n/g, '<br>'))}</dl></section>
       <section class="photos-med">
-        <div><h2>La boîte</h2>${photo('boite')}<label class="btn secondaire petit">Photographier<input type="file" accept="image/*" hidden data-ajout-doc="medicaments|${esc(id)}" data-role="boite"></label></div>
-        <div><h2>Le comprimé</h2>${photo('comprime')}<label class="btn secondaire petit">Photographier<input type="file" accept="image/*" hidden data-ajout-doc="medicaments|${esc(id)}" data-role="comprime"></label></div>
+        <div><h2>La boîte</h2>${photo('boite')}<label class="btn secondaire petit edition">Photographier<input type="file" accept="image/*" hidden data-ajout-doc="medicaments|${esc(id)}" data-role="boite"></label></div>
+        <div><h2>Le comprimé</h2>${photo('comprime')}<label class="btn secondaire petit edition">Photographier<input type="file" accept="image/*" hidden data-ajout-doc="medicaments|${esc(id)}" data-role="comprime"></label></div>
       </section>
       <section class="groupe"><h2>Prescriptions (${ts.length})</h2><ul class="liste">${ts.sort((a, b) => (b.debut || '').localeCompare(a.debut || '')).map(t => { const or = O[t.ordonnanceId]; return `<li><a class="item" href="#/voir/traitements/${esc(t.id)}"><span class="texte"><strong>${esc(t.posologie || 'Posologie non précisée')}</strong><small>${esc([or ? 'ordonnance du ' + dateFr(or.date) : '', or && M[or.medecinId] ? M[or.medecinId].nom : '', traitementActif(t) ? 'en cours' : 'terminé'].filter(Boolean).join(' · '))}</small></span></a></li>`; }).join('') || '<li class="discret">Aucune</li>'}</ul></section>`;
   } else if (type === 'ordonnances') {
@@ -373,7 +379,8 @@ async function pageVoir(type, id) {
     corps = `<section class="carte"><dl>${ligneInfo('Prescripteur', lien('medecins', M[o.medecinId]))}${ligneInfo('Objet', esc(o.objet))}
       ${ligneInfo('Valable jusqu’au', esc(dateFr(o.validite)))}${ligneInfo('Renouvelable', o.renouvelable ? 'Oui' : '')}${ligneInfo('Notes', esc(o.notes).replace(/\n/g, '<br>'))}</dl></section>
       <section class="groupe"><h2>Médicaments prescrits (${ts.length})</h2><ul class="liste">${ts.map(t => `<li><a class="item" href="#/voir/traitements/${esc(t.id)}"><span class="vignette">${ico('pilule')}</span><span class="texte"><strong>${esc(libelle('medicaments', MED[t.medicamentId]))}</strong><small>${esc(t.posologie || '')}</small></span>${traitementActif(t) ? '<span class="etiquette">En cours</span>' : ''}</a></li>`).join('') || '<li class="discret">Aucun pour l’instant. Ajoute une photo de l’ordonnance pour laisser l’app les lire.</li>'}</ul>
-      <a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(id)}&debut=${esc(o.date)}">${ico('ajouter')} Ajouter un médicament</a></section>
+      <div class="actions gauche edition"><a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(id)}&debut=${esc(o.date)}">${ico('ajouter')} Ajouter un médicament</a>
+      <a class="btn secondaire" href="#/lecture/${esc(id)}/texte">${ico('lire')} Coller le texte de l’ordonnance</a></div></section>
       ${await blocDocuments('ordonnances', id, { lecture: true })}`;
   } else if (type === 'traitements') {
     const m = MED[o.medicamentId], or = O[o.ordonnanceId];
@@ -563,7 +570,7 @@ function decomposerDenomination(r) {
   // ex. « DOLIPRANE 1000 mg, comprimé »
   const den = r.nom || '';
   const [avantVirgule] = den.split(',');
-  const m = avantVirgule.match(/^(.*?)\s+(\d[\d\s.,]*\s?(?:mg|g|µg|microgrammes?|ml|ui|%|mg\/ml)(?:\/\s?\d*\s?(?:ml|g|dose))?.*)$/i);
+  const m = avantVirgule.match(/^(.*?)\s+(\d+(?:[.,]\d+)?(?:\s000)*\s?(?:mg|g|µg|microgrammes?|ml|ui|unités|%)(?:\s?\/\s?\d*[\d.,]*\s?(?:ml|g|mg|dose|unités)?)?.*)$/i);
   return {
     nom: titreCase(m ? m[1] : avantVirgule),
     dosage: m ? m[2].trim() : '',
@@ -573,90 +580,203 @@ function decomposerDenomination(r) {
 }
 
 // ---------- Lecture d'ordonnance ----------
+let indexBdpm = null;
+async function chargerIndexBdpm() {
+  if (indexBdpm) return indexBdpm;
+  const tousBdpm = await db.tous('bdpm');
+  indexBdpm = new Map();
+  for (const r of tousBdpm) {
+    const k = db.normaliser(r.nom.split(/[\s,]/)[0]);
+    if (!indexBdpm.has(k)) indexBdpm.set(k, []);
+    indexBdpm.get(k).push(r);
+  }
+  return indexBdpm;
+}
+
+const jetons = t => db.normaliser(t).split(/[^a-z0-9]+/).filter(x => x.length >= 2);
+const nombres = t => (db.normaliser(t).replace(/(\d)\s+(000)/g, '$1$2').match(/\d+(?:[.,]\d+)?/g) || []).map(x => x.replace(',', '.'));
+
+// Rapproche une ligne lue d'un médicament : d'abord ta liste, puis la base publique
+async function rapprocher(p, meds) {
+  const mots = jetons(p.nom);
+  const cle = mots[0] || '';
+  p.existant = null; p.candidats = []; p.statut = 'absent'; p.correction = '';
+  if (cle.length < 3) return p;
+  p.existant = meds.find(m => db.normaliser(m.nom).split(/\s+/)[0] === cle) || null;
+  const index = await chargerIndexBdpm();
+  let cleTrouvee = index.has(cle) ? cle : '';
+  if (!cleTrouvee && cle.length >= 5) {
+    let meilleure = 9;
+    for (const k of index.keys()) {
+      if (Math.abs(k.length - cle.length) > 1) continue;
+      const d = distance(cle, k);
+      if (d < meilleure) { meilleure = d; cleTrouvee = k; }
+    }
+    if (meilleure > (cle.length >= 7 ? 2 : 1)) cleTrouvee = '';
+    if (cleTrouvee) p.correction = cleTrouvee.toUpperCase();
+  }
+  if (!cleTrouvee) return p;
+  const nbLigne = nombres(p.nom), dciLigne = jetons(p.dci);
+  const notes = index.get(cleTrouvee).map(r => {
+    const tr = jetons(r.nom), nr = nombres(r.nom);
+    let score = 0;
+    for (const m of mots.slice(1)) if (!/^\d/.test(m) && m.length >= 3 && tr.some(t => t.startsWith(m) || m.startsWith(t))) score += 1;
+    for (const n of nbLigne) if (nr.includes(n)) score += 2;
+    for (const d of dciLigne) if (d.length >= 4 && db.normaliser(r.substances).includes(d)) score += 1;
+    if (/non commercialis/i.test(r.etat || '')) score -= 3;
+    return { r, score };
+  }).sort((a, b) => b.score - a.score);
+  p.candidats = notes.slice(0, 6).map(x => x.r);
+  p.statut = p.correction ? 'proche' : (nbLigne.length && notes[0].score < 2 ? 'proche' : 'sur');
+  return p;
+}
+
+function ajouterDuree(iso, duree) {
+  if (!iso || !duree) return '';
+  const d = new Date(iso + 'T12:00:00');
+  if (duree.unite === 'mois') d.setMonth(d.getMonth() + duree.n);
+  else d.setDate(d.getDate() + duree.n * (duree.unite === 'semaine' ? 7 : 1) - 1);
+  return d.toISOString().slice(0, 10);
+}
+
 async function pageLecture(ordonnanceId, docId) {
   const ord = await db.lire('ordonnances', ordonnanceId);
+  if (!ord) return pageJour();
+  const retour = `#/voir/ordonnances/${ordonnanceId}`;
+
+  // Variante « Coller le texte » (Texte en direct d'iOS)
+  if (docId === 'texte') {
+    vue.innerHTML = `${entete('Coller le texte', { retour })}
+      <section class="carte"><p>Ouvre la photo de l’ordonnance dans l’app <b>Photos</b>, fais un appui long sur le texte, touche <b>Tout sélectionner</b> puis <b>Copier</b>. Reviens ici et colle le texte ci-dessous.</p>
+      <textarea id="texte-colle" rows="10" placeholder="Colle ici le texte de l’ordonnance"></textarea>
+      <div class="actions"><button class="btn" id="analyser">Analyser le texte</button></div></section>`;
+    $('#analyser').onclick = () => {
+      const t = $('#texte-colle').value;
+      if (!t.trim()) { toast('Colle d’abord le texte'); return; }
+      afficherPropositions(ord, t.split(/\r?\n/), null, t);
+    };
+    return;
+  }
+
   const doc = await db.lire('documents', docId);
-  if (!ord || !doc) return pageJour();
-  vue.innerHTML = `${entete('Lecture de l’ordonnance', { retour: `#/voir/ordonnances/${ordonnanceId}` })}
-    <section class="lecture"><img src="${urlBlob(doc)}" alt="Ordonnance" class="ordo-image">
+  if (!doc) return pageJour();
+  const estPdf = doc.mime === 'application/pdf';
+  vue.innerHTML = `${entete('Lecture de l’ordonnance', { retour })}
+    <section class="lecture">${estPdf ? '' : `<img src="${urlBlob(doc)}" alt="Ordonnance" class="ordo-image">`}
     <div id="etat-lecture" class="carte"><p>Lecture en cours sur ton iPhone… <b id="pct">0 %</b></p><div class="jauge"><span id="barre" style="width:0%"></span></div>
-    <p class="discret">La première lecture charge le module (quelques secondes). Rien n’est envoyé sur Internet.</p></div></section>`;
-  let texte;
+    <p class="discret">La première lecture charge le module (jusqu’à 30 secondes). Rien n’est envoyé sur Internet.</p></div></section>`;
+  const prog = p => { const e = $('#pct'); if (e) { e.textContent = p + ' %'; $('#barre').style.width = p + '%'; } };
+  let lignes;
   try {
-    texte = await lireImage(doc.blob, p => { const e = $('#pct'); if (e) { e.textContent = p + ' %'; $('#barre').style.width = p + '%'; } });
+    lignes = estPdf ? await lirePdf(doc.blob, prog) : await lireImage(doc.blob, prog);
   } catch (e) {
     $('#etat-lecture').innerHTML = `<p>La lecture n’a pas pu se faire : ${esc(e.message)}</p>`;
     return;
   }
-  const props = extrairePropositions(texte);
+  afficherPropositions(ord, lignes, estPdf ? null : doc);
+}
+
+async function afficherPropositions(ord, lignes, doc, texteBrut) {
+  const ordonnanceId = ord.id;
+  const props = extrairePropositions(lignes);
+  const ent = extraireEntete(lignes);
+  const medecins = await db.tous('medecins');
+  const nomFamille = ent.nom ? db.normaliser(ent.nom.split(' ').pop()) : '';
+  const medExistant = (ent.rpps && medecins.find(m => m.rpps === ent.rpps)) || (nomFamille.length >= 3 && medecins.find(m => db.normaliser(m.nom).split(/\s+/).includes(nomFamille))) || null;
+  const medActuel = medecins.find(m => m.id === ord.medecinId) || null;
+  const dateDiff = ent.date && ent.date !== ord.date;
   const meds = await db.tous('medicaments');
   const nbBdpm = await db.compter('bdpm');
-  // Rapprochement : d'abord tes médicaments, puis la base publique
-  for (const p of props) {
-    const cle = db.normaliser(motCle(p.ligne));
-    p.existant = cle ? meds.find(m => db.normaliser(m.nom).startsWith(cle) || cle.startsWith(db.normaliser(m.nom))) : null;
-    p.candidats = [];
-    if (!p.existant && nbBdpm && cle.length >= 4) {
-      const res = await db.chercherBdpm(cle, 40);
-      const dose = (p.ligne.match(/\d+(?:[.,]\d+)?/) || [''])[0].replace(',', '.');
-      res.sort((a, b) => (b.nom.replace(',', '.').includes(dose) ? 1 : 0) - (a.nom.replace(',', '.').includes(dose) ? 1 : 0));
-      p.candidats = res.slice(0, 6);
-    }
-  }
-  const textePoso = p => p.posologie;
-  const devinerMoments = t => {
-    const s = db.normaliser(t);
-    const res = [];
-    if (/matin/.test(s)) res.push('matin');
-    if (/midi/.test(s)) res.push('midi');
-    if (/soir/.test(s)) res.push('soir');
-    if (/coucher/.test(s)) res.push('coucher');
-    if (/si besoin|si douleur/.test(s)) res.push('besoin');
-    return res;
-  };
+  for (const p of props) await rapprocher(p, meds);
 
-  $('#etat-lecture').outerHTML = `<section class="groupe"><h2>Vérifie chaque ligne avant de valider</h2>
-    <p class="discret">L’app propose, toi tu valides : contrôle le nom, le dosage et la posologie par rapport à l’ordonnance${nbBdpm ? '' : '. Astuce : importe la base des médicaments (Sauvegarde et réglages) pour remplir automatiquement le nom générique'}.</p>
-    ${props.length ? '' : '<p class="carte">Aucun médicament reconnu. La lecture fonctionne sur les ordonnances imprimées, pas sur l’écriture manuscrite. Tu peux ajouter les médicaments à la main.</p>'}
-    <div id="propositions">${props.map((p, lIndex) => `<article class="carte proposition" data-i="${lIndex}">
-      <label class="interrupteur"><input type="checkbox" name="garder" checked><span>Garder cette ligne</span></label>
+  const etiquette = p => p.existant ? '<span class="etat sur">Dans ta liste</span>'
+    : p.statut === 'sur' ? '<span class="etat sur">Trouvé dans la base</span>'
+    : p.statut === 'proche' ? `<span class="etat proche">${p.correction ? `Lu « ${esc(p.nom.split(' ')[0])} », proche de ${esc(p.correction)}` : 'Dosage à vérifier'}</span>`
+    : '<span class="etat absent">Pas dans la base des médicaments</span>';
+
+  vue.innerHTML = `${entete('Vérifier les médicaments', { retour: `#/voir/ordonnances/${ordonnanceId}` })}
+    ${doc ? `<img src="${urlBlob(doc)}" alt="Ordonnance" class="ordo-image">` : ''}
+    <section class="groupe">
+    <p class="discret">Compare chaque fiche avec l’ordonnance. Les lignes incertaines sont <b>décochées</b> : coche-les seulement si elles sont justes.${nbBdpm ? '' : ' Importe la base des médicaments (Sauvegarde et réglages) pour une meilleure reconnaissance.'}</p>
+    ${ent.nom || dateDiff ? `<article class="carte entete-ordo"><h2>En-tête de l’ordonnance</h2>
+      ${ent.nom ? (medExistant ? `<p>Médecin reconnu : <b>${esc(medExistant.nom)}</b>, déjà dans ta liste.</p>
+          ${medActuel && medActuel.id === medExistant.id ? '' : `<label class="interrupteur"><input type="checkbox" id="med-associer" checked><span>Associer l’ordonnance à ce médecin</span></label>`}`
+        : `<label class="interrupteur"><input type="checkbox" id="med-creer" ${medActuel ? '' : 'checked'}><span>Créer ce médecin et l’associer à l’ordonnance</span></label>
+          <div class="champs-med">
+          <label class="champ"><span>Nom</span><input id="med-nom" value="${esc(ent.nom)}"></label>
+          <label class="champ"><span>Spécialité</span><input id="med-spe" value="${esc(ent.specialite)}"></label>
+          <label class="champ"><span>Téléphone</span><input id="med-tel" inputmode="tel" value="${esc(ent.telephone)}"></label>
+          <label class="champ"><span>Adresse</span><textarea id="med-adr" rows="2">${esc(ent.adresse)}</textarea></label>
+          ${ent.rpps ? `<label class="champ"><span>N° RPPS</span><input id="med-rpps" value="${esc(ent.rpps)}"></label>` : ''}</div>
+          ${medActuel ? `<p class="discret">L’ordonnance est actuellement associée à ${esc(medActuel.nom)}.</p>` : ''}`) : ''}
+      ${dateDiff ? `<label class="interrupteur"><input type="checkbox" id="date-maj" checked><span>Date lue : ${esc(dateFr(ent.date))}. Mettre la date de l’ordonnance à jour (actuellement ${esc(dateFr(ord.date))})</span></label>` : ''}
+    </article>` : ''}
+    ${props.length ? '' : '<p class="carte">Aucun médicament reconnu. Si l’ordonnance est manuscrite ou peu lisible, essaie « Coller le texte de l’ordonnance » ou ajoute les médicaments à la main.</p>'}
+    <div id="propositions">${props.map((p, lIndex) => {
+      const garder = !!(p.existant || p.statut === 'sur');
+      return `<article class="carte proposition ${garder ? '' : 'incertaine'}" data-i="${lIndex}">
+      <div class="tete-prop"><label class="interrupteur"><input type="checkbox" name="garder" ${garder ? 'checked' : ''}><span>Garder</span></label>${etiquette(p)}</div>
       <p class="lu">Lu : « ${esc(p.ligne)} »</p>
       <label class="champ"><span>Médicament</span><select name="choix">
-        ${p.existant ? `<option value="m:${esc(p.existant.id)}" selected>Déjà dans ta liste : ${esc(libelle('medicaments', p.existant))}</option>` : ''}
+        ${p.existant ? `<option value="m:${esc(p.existant.id)}" selected>Ma liste : ${esc(libelle('medicaments', p.existant))}</option>` : ''}
         ${p.candidats.map((c, j) => `<option value="b:${esc(c.cis)}" ${!p.existant && j === 0 ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}
-        <option value="n:" ${!p.existant && !p.candidats.length ? 'selected' : ''}>Nouveau médicament (nom ci-dessous)</option>
-        ${meds.filter(m => m !== p.existant).map(m => `<option value="m:${esc(m.id)}">Ma liste : ${esc(libelle('medicaments', m))}</option>`).join('')}
+        <option value="n:" ${!p.existant && !p.candidats.length ? 'selected' : ''}>Nouveau : nom ci-dessous</option>
       </select></label>
-      <label class="champ"><span>Nom si nouveau</span><input name="nom" value="${esc(p.ligne)}"></label>
-      <label class="champ"><span>Posologie</span><textarea name="posologie" rows="2">${esc(textePoso(p))}</textarea></label>
+      <label class="champ"><span>Nom si nouveau</span><input name="nom" value="${esc(titreCase(p.nom))}"></label>
+      ${p.dci ? `<p class="discret">Molécule indiquée : ${esc(p.dci)}</p>` : ''}
+      <label class="champ"><span>Posologie</span><textarea name="posologie" rows="2">${esc(p.posologie)}</textarea></label>
       <div class="puces">${MOMENTS.map(m => `<label class="puce-case"><input type="checkbox" name="moments" value="${m.v}" ${devinerMoments(p.posologie).includes(m.v) ? 'checked' : ''}><span>${m.l}</span></label>`).join('')}</div>
-    </article>`).join('')}</div>
-    <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texte)}</pre></details>
+      ${p.duree ? `<p class="discret">Fin calculée : ${esc(dateFr(ajouterDuree(ord.date, p.duree)))} (${p.duree.n} ${p.duree.unite}${p.duree.n > 1 && p.duree.unite !== 'mois' ? 's' : ''})</p>` : ''}
+    </article>`; }).join('')}</div>
+    <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texteBrut || lignes.join('\n'))}</pre></details>
     <div class="actions collantes"><a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(ordonnanceId)}&debut=${esc(ord.date)}">Ajouter à la main</a>
-    ${props.length ? '<button class="btn" id="valider">Créer les traitements</button>' : ''}</div></section>`;
+    ${props.length || ent.nom || dateDiff ? `<button class="btn" id="valider">${props.length ? 'Enregistrer' : 'Enregistrer l’en-tête'}</button>` : ''}</div></section>`;
 
+  $$('.proposition [name="garder"]').forEach(c => c.addEventListener('change', () => c.closest('.proposition').classList.toggle('incertaine', !c.checked)));
+  const cc = $('#med-creer');
+  if (cc) { const maj = () => $('.champs-med').style.display = cc.checked ? '' : 'none'; cc.addEventListener('change', maj); maj(); }
+  // Applique l'en-tête (médecin, date) à l'ordonnance
+  const appliquerEntete = async () => {
+    let modifie = false;
+    if ($('#med-creer') && $('#med-creer').checked && $('#med-nom').value.trim()) {
+      const spe = $('#med-spe').value.trim();
+      const m = await db.enregistrer('medecins', { nom: $('#med-nom').value.trim(), specialite: spe, type: 'Médecin', telephone: $('#med-tel').value.trim(), adresse: $('#med-adr').value.trim(), rpps: $('#med-rpps') ? $('#med-rpps').value.trim() : '' });
+      ord.medecinId = m.id; modifie = true;
+    } else if ($('#med-associer') && $('#med-associer').checked && medExistant) {
+      ord.medecinId = medExistant.id; modifie = true;
+    }
+    if ($('#date-maj') && $('#date-maj').checked) { ord.date = ent.date; modifie = true; }
+    if (modifie) await db.enregistrer('ordonnances', ord);
+    return modifie;
+  };
   const bv = $('#valider');
   if (bv) bv.onclick = async () => {
+    await appliquerEntete();
     let n = 0;
     for (const art of $$('.proposition')) {
       if (!art.querySelector('[name="garder"]').checked) continue;
+      const p = props[+art.dataset.i];
       const [genre, val] = art.querySelector('[name="choix"]').value.split(/:(.*)/s);
       let medicamentId;
       if (genre === 'm') medicamentId = val;
-      else if (genre === 'b') { const r = await db.lire('bdpm', val); medicamentId = (await db.enregistrer('medicaments', decomposerDenomination(r))).id; }
-      else {
+      else if (genre === 'b') {
+        const r = await db.lire('bdpm', val);
+        const dejaLa = (await db.tous('medicaments')).find(m => m.cis === r.cis);
+        medicamentId = dejaLa ? dejaLa.id : (await db.enregistrer('medicaments', { ...decomposerDenomination(r), cis: r.cis })).id;
+      } else {
         const nom = art.querySelector('[name="nom"]').value.trim();
         if (!nom) continue;
-        const dm = nom.match(/^(.*?)\s+(\d[\d.,]*\s?(?:mg|g|µg|ml|ui|%))/i);
-        medicamentId = (await db.enregistrer('medicaments', { nom: titreCase(dm ? dm[1] : nom), dosage: dm ? dm[2] : '' })).id;
+        const dm = nom.match(/^(.*?)\s+(\d[\d.,\s]*\s?(?:mg|g|µg|ml|ui|u\/ml|%)\S*)/i);
+        medicamentId = (await db.enregistrer('medicaments', { nom: titreCase(dm ? dm[1] : nom), dosage: dm ? dm[2] : '', generique: (p.dci || '').toLowerCase() })).id;
       }
       await db.enregistrer('traitements', {
-        medicamentId, ordonnanceId, debut: ord.date,
+        medicamentId, ordonnanceId, debut: ord.date, fin: ajouterDuree(ord.date, p.duree),
         posologie: art.querySelector('[name="posologie"]').value.trim(),
         moments: $$('[name="moments"]:checked', art).map(x => x.value)
       });
       n++;
     }
+    if (!n) { toast('En-tête enregistré, aucun médicament coché'); aller(`#/voir/ordonnances/${ordonnanceId}`); return; }
     toast(`${n} traitement${n > 1 ? 's' : ''} créé${n > 1 ? 's' : ''}`);
     aller(`#/voir/ordonnances/${ordonnanceId}`);
   };
@@ -707,7 +827,8 @@ function pagePlus() {
     ['#/liste/traitements', 'calendrier', 'Traitements', 'en cours et passés'],
     ['#/liste/vaccins', 'vaccin', 'Vaccins', 'doses, lots et rappels'],
     ['#/urgence', 'urgence', 'Fiche urgence', 'groupe sanguin, allergies, personne à prévenir'],
-    ['#/sauvegarde', 'sauvegarde', 'Sauvegarde et réglages', 'sauvegarde chiffrée, restauration, base des médicaments']
+    consultation ? ['#/sauvegarde', 'sauvegarde', 'Mise à jour et réglages', 'récupérer les données publiées par le PC']
+      : ['#/sauvegarde', 'sauvegarde', 'Publication, sauvegarde et réglages', 'publier vers l’iPhone, sauvegarde chiffrée, base des médicaments']
   ];
   vue.innerHTML = `${entete('Plus')}<ul class="liste grande">${entrees.map(([h, i, t, s]) => `<li><a class="item" href="${h}"><span class="vignette">${ico(i)}</span><span class="texte"><strong>${t}</strong><small>${s}</small></span></a></li>`).join('')}</ul>
     <p class="discret centre">Tes données restent sur cet appareil. Aucune information n’est envoyée sur Internet.</p>`;
@@ -754,15 +875,29 @@ async function pageSauvegarde() {
   let estimation = '';
   try { const e = await navigator.storage.estimate(); estimation = `${(e.usage / 1048576).toFixed(1)} Mo utilisés`; } catch (e) { /* ignoré */ }
 
-  vue.innerHTML = `${entete('Sauvegarde et réglages', { retour: '#/plus' })}
-    <section class="carte"><h2>Sauvegarde chiffrée</h2>
+  const publieLe = await db.reglage('publieLe');
+  const poignee = await db.reglage('fichierPublication');
+  vue.innerHTML = `${entete(consultation ? 'Mise à jour et réglages' : 'Publication et réglages', { retour: '#/plus' })}
+    ${consultation ? `<section class="carte"><h2>Mettre à jour depuis le PC</h2>
+      <p>${publieLe ? `Données actuelles : publication du PC du <b>${esc(dateFr(publieLe))}</b>.` : 'Aucune donnée reçue du PC pour l’instant.'}</p>
+      <p class="discret">Choisis le fichier <b>dossier-sante-iphone.mds</b> dans ton dossier Dropbox, puis saisis le mot de passe de publication. Les prises que tu as cochées sur l’iPhone sont conservées.</p>
+      <label class="btn">${ico('sauvegarde')} Choisir le fichier publié<input type="file" id="maj-pc" hidden></label></section>`
+    : `<section class="carte"><h2>Publier vers l’iPhone</h2>
+      <p>${publieLe ? `Dernière publication le <b>${esc(dateFr(publieLe))}</b>.` : 'Jamais publié.'}${poignee && poignee.name ? ` Fichier : <b>${esc(poignee.name)}</b>.` : ''}</p>
+      <p class="discret">Crée un fichier chiffré avec toutes tes fiches, à enregistrer dans ton dossier Dropbox. Sur l’iPhone, l’app le relit avec « Mettre à jour ». La première fois, choisis l’emplacement dans Dropbox : l’app le retient pour les fois suivantes.</p>
+      <div class="actions gauche"><button class="btn" id="publier">${ico('sauvegarde')} Publier maintenant</button>
+      ${poignee ? '<button class="btn secondaire" id="changer-fichier">Changer d’emplacement</button>' : ''}</div></section>`}
+    <section class="carte"><h2>Cet appareil</h2>
+      <p class="discret">${consultation ? 'Mode <b>consultation</b> : les données viennent du PC, la saisie est masquée.' : 'Mode <b>saisie</b> : c’est ici que tu crées et modifies les fiches.'}</p>
+      <button class="btn secondaire" id="changer-role">${consultation ? 'Passer en mode saisie' : 'Passer en mode consultation'}</button></section>
+    <section class="carte edition"><h2>Sauvegarde chiffrée</h2>
       <p>${derniere ? `Dernière sauvegarde le <b>${esc(dateFr(derniere))}</b>.` : 'Aucune sauvegarde pour l’instant.'}</p>
       <p class="discret">Le fichier contient toutes tes fiches, photos et PDF, chiffrés avec ton mot de passe (AES-256). Dans la feuille de partage, choisis « Enregistrer dans Fichiers », puis ton dossier Dropbox. <b>Sans le mot de passe, personne ne peut relire la sauvegarde, pas même toi : note-le en lieu sûr.</b></p>
       <button class="btn" id="sauver">${ico('sauvegarde')} Créer une sauvegarde</button></section>
     <section class="carte"><h2>Restaurer une sauvegarde</h2>
       <p class="discret">Remplace toutes les données de cet appareil par celles de la sauvegarde. À utiliser sur un nouveau téléphone.</p>
       <label class="btn secondaire">Choisir le fichier de sauvegarde<input type="file" id="restaurer" hidden></label></section>
-    <section class="carte"><h2>Base des médicaments</h2>
+    <section class="carte edition"><h2>Base des médicaments</h2>
       <p>${nbBdpm ? `<b>${nbBdpm.toLocaleString('fr-FR')}</b> médicaments importés${dateBdpm ? ` le ${esc(dateFr(dateBdpm))}` : ''}.` : 'Non importée.'}</p>
       <p class="discret">Elle sert à reconnaître les médicaments sur les ordonnances et à remplir le nom générique. Télécharge sur base-donnees-publique.medicaments.gouv.fr (rubrique Téléchargement) les fichiers <b>CIS_bdpm.txt</b> et <b>CIS_COMPO_bdpm.txt</b>, puis sélectionne-les ici (les deux en même temps). Source : base de données publique des médicaments, ANSM.</p>
       <label class="btn secondaire">Importer les fichiers<input type="file" id="bdpm" accept=".txt,text/plain" multiple hidden></label>
@@ -770,7 +905,50 @@ async function pageSauvegarde() {
       <p id="etat-bdpm" class="discret"></p></section>
     <section class="carte"><h2>Stockage</h2><p class="discret">${esc(estimation)}${persist ? ' · stockage persistant accordé' : ' · stockage persistant non confirmé : fais des sauvegardes régulières'}.</p></section>`;
 
-  $('#sauver').onclick = async () => {
+  let mdpMemorise = sessionMdp;
+  const bp = $('#publier');
+  if (bp) bp.onclick = async () => {
+    let mdp = mdpMemorise;
+    if (!mdp) {
+      const r = await demander('Mot de passe de publication', [{ nom: 'mdp', libelle: 'Mot de passe (8 caractères minimum), le même à saisir sur l’iPhone', type: 'password', requis: true }, { nom: 'mdp2', libelle: 'Confirmer le mot de passe', type: 'password', requis: true }], 'Publier');
+      if (!r) return;
+      if (r.mdp.length < 8) { toast('Mot de passe trop court'); return; }
+      if (r.mdp !== r.mdp2) { toast('Les deux mots de passe diffèrent'); return; }
+      mdp = r.mdp;
+    }
+    const cible = await obtenirPoignee('dossier-sante-iphone.mds');
+    if (cible === 'annule') return;
+    toast('Chiffrement en cours…');
+    try {
+      const fichier = await creerPublication(mdp);
+      sessionMdp = mdp;
+      if (cible) { await ecrirePoignee(cible, fichier); }
+      else { await remettreFichier(fichier); }
+      await db.definirReglage('publieLe', new Date().toISOString());
+      toast(cible ? `Publié dans ${cible.name}` : 'Publication prête');
+      pageSauvegarde();
+    } catch (e) { toast('Échec : ' + e.message); }
+  };
+  const bc = $('#changer-fichier');
+  if (bc) bc.onclick = async () => { await oublierFichierChoisi(); toast('L’emplacement sera redemandé à la prochaine publication'); pageSauvegarde(); };
+  $('#changer-role').onclick = async () => {
+    if (!consultation && !(await confirmer('Passer cet appareil en mode consultation ? La saisie sera masquée, et « Mettre à jour » remplacera les fiches par celles du PC.', 'Passer en consultation'))) return;
+    await db.definirReglage('role', consultation ? 'principal' : 'consultation');
+    rendre();
+  };
+  const mp = $('#maj-pc');
+  if (mp) mp.onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const r = await demander('Mot de passe de publication', [{ nom: 'mdp', libelle: 'Mot de passe choisi sur le PC', type: 'password', requis: true }], 'Mettre à jour');
+    if (!r) return;
+    toast('Déchiffrement en cours…');
+    try { const d = await importerPublication(f, r.mdp); toast(`Mis à jour : publication du ${dateFr(d)}`); aller('#/'); }
+    catch (err) { toast(err.message); }
+  };
+
+  const bsv = $('#sauver');
+  if (bsv) bsv.onclick = async () => {
     const r = await demander('Mot de passe de la sauvegarde', [{ nom: 'mdp', libelle: 'Mot de passe (8 caractères minimum)', type: 'password', requis: true }, { nom: 'mdp2', libelle: 'Confirmer le mot de passe', type: 'password', requis: true }], 'Chiffrer et enregistrer');
     if (!r) return;
     if (r.mdp.length < 8) { toast('Mot de passe trop court'); return; }
@@ -819,6 +997,7 @@ async function pageSauvegarde() {
     }
     if (!objets.length) { etat.textContent = 'Aucune ligne reconnue : vérifie le fichier CIS_bdpm.txt.'; return; }
     await db.viderEtRemplir('bdpm', objets);
+    indexBdpm = null;
     await db.definirReglage('dateBdpm', aujourdhui());
     toast(`${objets.length} médicaments importés`);
     pageSauvegarde();

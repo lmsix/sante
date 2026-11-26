@@ -1,5 +1,5 @@
 // Service worker : l'app fonctionne hors ligne. Il ne met en cache que le code de l'app, jamais tes données.
-const VERSION = 'dossier-sante-v2';
+const VERSION = 'dossier-sante-v3';
 const COQUILLE = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/outils.js', 'js/schemas.js', 'js/sauvegarde.js', 'js/ocr.js',
@@ -7,7 +7,8 @@ const COQUILLE = [
   // module de lecture d'ordonnance, mis en cache dès l'installation pour fonctionner sans le site
   'vendor/tesseract/tesseract.min.js', 'vendor/tesseract/worker.min.js',
   'vendor/tesseract/core/tesseract-core-lstm.wasm.js', 'vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js',
-  'vendor/tesseract/core/tesseract-core-relaxedsimd-lstm.wasm.js', 'lang/fra.traineddata.gz'
+  'vendor/tesseract/core/tesseract-core-relaxedsimd-lstm.wasm.js', 'lang/fra.traineddata.gz',
+  'vendor/pdfjs/pdf.min.js', 'vendor/pdfjs/pdf.worker.min.js'
 ];
 
 self.addEventListener('install', e => {

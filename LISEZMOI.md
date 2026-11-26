@@ -1,7 +1,21 @@
-# Mon dossier santé — application web pour iPhone (PWA)
+# Mon dossier santé — app web PC (saisie) + iPhone (consultation)
 
 Ordonnances, médicaments, traitements, examens et interventions, vaccins, médecins et fiche urgence.
 **Toutes les données restent sur l'iPhone** (IndexedDB). Le site ne sert qu'à livrer le code de l'application.
+
+
+## Fonctionnement PC + iPhone (version 3)
+
+- **PC = saisie.** Installe l'app sur le PC depuis Edge : ouvre l'adresse, puis menu « … » › Applications › « Installer ce site en tant qu'application ». C'est sur le PC que tu crées les fiches, importes les PDF et lances la lecture des ordonnances.
+- **Publier.** Plus › Publication et réglages › « Publier maintenant ». La première fois, choisis un mot de passe de publication et l'emplacement du fichier dans ton dossier Dropbox (par exemple `Dropbox\Sante\dossier-sante-iphone.mds`). Ensuite l'app réécrit directement ce fichier, sans rien redemander pendant la session.
+- **iPhone = consultation.** Plus › Mise à jour et réglages : « Passer en mode consultation » (une seule fois), puis « Choisir le fichier publié » dans Dropbox et saisir le mot de passe. Les fiches sont remplacées par celles du PC, les prises cochées sur l'iPhone sont conservées. En mode consultation, les boutons de saisie sont masqués.
+
+## Lecture d'ordonnance (version 3)
+
+- Photo, **PDF** (texte intégré ou scan) ou **texte collé** (Texte en direct d'iOS).
+- Reconnaît l'**en-tête** : nom du médecin, spécialité, téléphone, adresse, n° RPPS et date de l'ordonnance. Propose de créer le médecin s'il n'existe pas, ou de l'associer s'il existe déjà.
+- Chaque médicament est rapproché de la base publique (nom, dosage, molécule). Les lignes incertaines ou absentes de la base (dispositifs médicaux, mots mal lus) arrivent **décochées**.
+- La date de fin est calculée à partir de « pendant N jours/semaines/mois ».
 
 ## 1. Mettre l'app en ligne (GitHub Pages, gratuit)
 
@@ -51,6 +65,7 @@ js/sauvegarde.js sauvegarde et restauration chiffrées
 js/ocr.js        lecture d'ordonnance (Tesseract.js) et découpage des lignes
 js/outils.js     utilitaires (dates, images, dialogues)
 vendor/tesseract Tesseract.js 7.0.0 et son moteur (licence Apache-2.0)
+vendor/pdfjs     PDF.js 6.5.438 (licence Apache-2.0)
 lang/            modèle français (tessdata_best_int)
 ```
 

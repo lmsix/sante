@@ -21,6 +21,7 @@ export const SCHEMAS = {
       { k: 'adresse', l: 'Adresse', t: 'textarea' },
       { k: 'telephone', l: 'Téléphone', t: 'tel' },
       { k: 'email', l: 'E-mail', t: 'email' },
+      { k: 'rpps', l: 'N° RPPS', t: 'text' },
       { k: 'notes', l: 'Notes', t: 'textarea', aide: 'secrétariat, délais de rendez-vous…' }
     ]
   },

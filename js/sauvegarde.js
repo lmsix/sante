@@ -1,5 +1,5 @@
 // Sauvegarde chiffrée (AES-GCM 256, clé dérivée du mot de passe par PBKDF2-SHA-256).
-import { MAGASINS, tous, viderEtRemplir, definirReglage } from './db.js';
+import { MAGASINS, tous, viderEtRemplir, definirReglage, reglage } from './db.js';
 
 const ENTETE = new TextEncoder().encode('MDS1');
 const ITERATIONS = 310000;
@@ -38,14 +38,46 @@ async function decompresser(octets) {
 }
 
 export async function creerSauvegarde(motDePasse) {
-  const contenu = { format: 'mon-dossier-sante', version: 1, creeLe: new Date().toISOString(), magasins: {} };
-  for (const m of A_SAUVER) {
+  const contenu = await rassembler('mon-dossier-sante', A_SAUVER);
+  const date = new Date().toISOString().slice(0, 10);
+  return new File([await chiffrer(contenu, motDePasse)], `dossier-sante-${date}.mds`, { type: 'application/octet-stream' });
+}
+
+// Publication PC → iPhone : tout sauf les prises cochées et la base des médicaments ; seule la fiche urgence parmi les réglages
+const A_PUBLIER = ['medecins', 'medicaments', 'ordonnances', 'traitements', 'examens', 'vaccins', 'documents'];
+export async function creerPublication(motDePasse) {
+  const contenu = await rassembler('mon-dossier-sante-publication', A_PUBLIER);
+  contenu.urgence = await reglage('urgence', {});
+  return new File([await chiffrer(contenu, motDePasse)], 'dossier-sante-iphone.mds', { type: 'application/octet-stream' });
+}
+
+export async function importerPublication(fichier, motDePasse) {
+  const contenu = await dechiffrer(fichier, motDePasse);
+  if (contenu.format !== 'mon-dossier-sante-publication') throw new Error('Ce fichier n’est pas une publication du PC. Pour une sauvegarde complète, utilise « Restaurer une sauvegarde ».');
+  for (const m of A_PUBLIER) {
+    const objets = contenu.magasins[m] || [];
+    if (m === 'documents') for (const d of objets) { if (typeof d.blob === 'string') d.blob = await base64VersBlob(d.blob); }
+    await viderEtRemplir(m, objets);
+  }
+  await definirReglage('urgence', contenu.urgence || {});
+  await definirReglage('publieLe', contenu.creeLe);
+  await definirReglage('role', 'consultation');
+  return contenu.creeLe;
+}
+
+async function rassembler(format, magasins) {
+  const contenu = { format, version: 1, creeLe: new Date().toISOString(), magasins: {} };
+  for (const m of magasins) {
     const objets = await tous(m);
     if (m === 'documents') {
       for (const d of objets) { if (d.blob) { d.blob = await blobVersBase64(d.blob); } }
     }
     contenu.magasins[m] = objets;
   }
+  return contenu;
+}
+
+async function chiffrer(contenu, motDePasse) {
   const clair = new TextEncoder().encode(JSON.stringify(contenu));
   const { octets, gz } = await compresser(clair);
   const sel = crypto.getRandomValues(new Uint8Array(16));
@@ -54,14 +86,13 @@ export async function creerSauvegarde(motDePasse) {
   const chiffre = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cle, octets));
   const sortie = new Uint8Array(4 + 1 + 16 + 12 + chiffre.length);
   sortie.set(ENTETE, 0); sortie[4] = gz; sortie.set(sel, 5); sortie.set(iv, 21); sortie.set(chiffre, 33);
-  const date = new Date().toISOString().slice(0, 10);
-  return new File([sortie], `dossier-sante-${date}.mds`, { type: 'application/octet-stream' });
+  return sortie;
 }
 
-export async function restaurerSauvegarde(fichier, motDePasse) {
+async function dechiffrer(fichier, motDePasse) {
   const octets = new Uint8Array(await fichier.arrayBuffer());
   const entete = new TextDecoder().decode(octets.slice(0, 4));
-  if (entete !== 'MDS1') throw new Error("Ce fichier n'est pas une sauvegarde de l'application.");
+  if (entete !== 'MDS1') throw new Error('Ce fichier n’est pas un fichier de l’application.');
   const gz = octets[4], sel = octets.slice(5, 21), iv = octets.slice(21, 33), chiffre = octets.slice(33);
   const cle = await deriverCle(motDePasse, sel);
   let clair;
@@ -71,7 +102,12 @@ export async function restaurerSauvegarde(fichier, motDePasse) {
     throw new Error('Mot de passe incorrect ou fichier endommagé.');
   }
   if (gz) clair = await decompresser(clair);
-  const contenu = JSON.parse(new TextDecoder().decode(clair));
+  return JSON.parse(new TextDecoder().decode(clair));
+}
+
+export async function restaurerSauvegarde(fichier, motDePasse) {
+  const contenu = await dechiffrer(fichier, motDePasse);
+  if (contenu.format === 'mon-dossier-sante-publication') return importerPublication(fichier, motDePasse);
   if (contenu.format !== 'mon-dossier-sante') throw new Error('Format de sauvegarde inconnu.');
   for (const m of A_SAUVER) {
     const objets = contenu.magasins[m] || [];
@@ -100,3 +136,28 @@ export async function remettreFichier(fichier) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
   return 'telechargement';
 }
+
+// PC : écrit directement dans le fichier choisi (ex. dossier Dropbox), mémorisé pour les fois suivantes.
+// À appeler pendant le clic de l'utilisateur (le navigateur l'exige), avant le chiffrement.
+export async function obtenirPoignee(nomSuggere) {
+  if (!window.showSaveFilePicker) return null;
+  let poignee = await reglage('fichierPublication');
+  if (poignee) {
+    try {
+      if ((await poignee.requestPermission({ mode: 'readwrite' })) === 'granted') return poignee;
+    } catch (e) { /* on redemande un emplacement */ }
+  }
+  try {
+    poignee = await window.showSaveFilePicker({ suggestedName: nomSuggere, types: [{ description: 'Publication Mon dossier santé', accept: { 'application/octet-stream': ['.mds'] } }] });
+  } catch (e) { return e.name === 'AbortError' ? 'annule' : null; }
+  await definirReglage('fichierPublication', poignee);
+  return poignee;
+}
+
+export async function ecrirePoignee(poignee, fichier) {
+  const flux = await poignee.createWritable();
+  await flux.write(fichier);
+  await flux.close();
+}
+
+export async function oublierFichierChoisi() { await definirReglage('fichierPublication', null); }

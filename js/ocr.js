@@ -1,4 +1,8 @@
-// Lecture d'ordonnance sur l'appareil (Tesseract.js, modèle français local). Rien n'est envoyé sur Internet.
+// Lecture d'ordonnance sur l'appareil. Rien n'est envoyé sur Internet.
+//  - photo : Tesseract.js (modèle français local), en ne gardant que les mots lus avec assurance
+//  - PDF : texte du PDF s'il en contient, sinon rendu de la page en image puis lecture
+//  - texte collé (Texte en direct d'iOS) : analysé directement
+
 let promesseScript = null;
 let travailleur = null;
 
@@ -14,7 +18,10 @@ function chargerScript() {
   return promesseScript;
 }
 
-export async function lireImage(blob, progression) {
+const SEUIL_CONFIANCE = 50; // en dessous, le mot est considéré comme du bruit (tampons, filigranes…)
+
+// Renvoie les lignes lues (tableau de chaînes)
+export async function lireImage(image, progression) {
   const Tesseract = await chargerScript();
   if (!travailleur) {
     const base = new URL('.', location.href).href;
@@ -26,36 +33,180 @@ export async function lireImage(blob, progression) {
       logger: m => { if (progression && m.status === 'recognizing text') progression(Math.round(m.progress * 100)); }
     });
   }
-  const { data } = await travailleur.recognize(blob);
-  return data.text || '';
+  const { data } = await travailleur.recognize(image, {}, { text: true, blocks: true });
+  const lignes = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    const mots = (l.words || []).filter(w => w.confidence >= SEUIL_CONFIANCE).map(w => w.text);
+    if (mots.length) lignes.push(mots.join(' '));
+  }
+  return lignes.length ? lignes : (data.text || '').split(/\r?\n/);
 }
 
-const RE_DOSAGE = /\b\d+(?:[.,]\d+)?\s?(?:mg|g|µg|mcg|ml|ui|%|mg\/ml)\b/i;
-const RE_FORME = /\b(comprim[ée]s?|cp|g[ée]lules?|sachets?|collyre|sirop|pommade|cr[èe]me|gel|ampoules?|injectable|suppositoires?|patch|spray|solution|lyoc|orodispersible)\b/i;
-const RE_POSO = /\b(par jour|\/\s?j(?:our)?|matin|midi|soir|coucher|fois|pendant|toutes les|prendre|appliquer|si douleurs?|si besoin|avant|apr[èe]s|au repas)\b/i;
-const RE_IGNORE = /\b(docteur|dr\.?|rpps|adeli|t[ée]l|t[ée]l[ée]phone|fax|rue|avenue|bd|boulevard|cedex|ordonnance|n[ée]e? le|patient|mme|m\.|madame|monsieur|date|signature|renouvel|qsp|bizone|affection)\b/i;
+let promessePdf = null;
+async function chargerPdf() {
+  if (!promessePdf) {
+    promessePdf = import(new URL('../vendor/pdfjs/pdf.min.js', import.meta.url).href).then(m => {
+      m.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href;
+      return m;
+    });
+  }
+  return promessePdf;
+}
 
-// Découpe le texte lu en propositions { ligne, posologie }
-export function extrairePropositions(texte) {
-  const lignes = texte.split(/\r?\n/).map(l => l.replace(/[|_•·*]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(l => l.length > 2);
-  const res = [];
-  for (let lIndex = 0; lIndex < lignes.length; lIndex++) {
-    const l = lignes[lIndex];
-    if (RE_IGNORE.test(l) && !RE_DOSAGE.test(l)) continue;
-    const estMedicament = RE_DOSAGE.test(l) || (RE_FORME.test(l) && /[A-Za-zÀ-ÿ]{4,}/.test(l) && !RE_POSO.test(l));
-    if (!estMedicament) continue;
-    const poso = [];
-    for (let lIndex1 = lIndex + 1; lIndex1 < Math.min(lIndex + 3, lignes.length); lIndex1++) {
-      const suiv = lignes[lIndex1];
-      if (RE_POSO.test(suiv) && !RE_DOSAGE.test(suiv.split(' ').slice(0, 2).join(' '))) poso.push(suiv); else break;
+// PDF : texte intégré si présent, sinon rendu de chaque page (3 max) puis lecture
+export async function lirePdf(blob, progression) {
+  const pdfjs = await chargerPdf();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+  const nbPages = Math.min(doc.numPages, 3);
+  let lignes = [];
+  // 1. Texte intégré (ordonnance numérique)
+  for (let lIndex = 1; lIndex <= nbPages; lIndex++) {
+    const page = await doc.getPage(lIndex);
+    const contenu = await page.getTextContent();
+    let ligne = '', yPrec = null;
+    for (const it of contenu.items) {
+      const y = Math.round(it.transform[5]);
+      if (yPrec !== null && Math.abs(y - yPrec) > 3) { lignes.push(ligne.trim()); ligne = ''; }
+      ligne += it.str + (it.hasEOL ? '' : ' ');
+      yPrec = y;
+      if (it.hasEOL) { lignes.push(ligne.trim()); ligne = ''; yPrec = null; }
     }
-    res.push({ ligne: l, posologie: poso.join(' ') });
+    if (ligne.trim()) lignes.push(ligne.trim());
+  }
+  lignes = lignes.filter(Boolean);
+  if (lignes.join('').length > 80) return lignes;
+  // 2. PDF scanné : rendu en image (environ 2000 px de haut) puis lecture
+  lignes = [];
+  for (let lIndex = 1; lIndex <= nbPages; lIndex++) {
+    const page = await doc.getPage(lIndex);
+    const v0 = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: Math.min(4, 2000 / v0.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
+    await page.render({ canvas, viewport }).promise;
+    lignes.push(...await lireImage(canvas, p => progression && progression(Math.round(((lIndex - 1) * 100 + p) / nbPages))));
+  }
+  return lignes;
+}
+
+// ---------- Analyse des lignes ----------
+const MAJ = /^[A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9'’\-./]*$/;
+// sensible à la casse : sur une ordonnance, le nom est en MAJUSCULES et la posologie en minuscules
+const RE_POSO_DEBUT = /(?:^|\s)(\d+(?:[.,]\d+)?\s*(?:comprim|cp\b|g[ée]lule|ampoule|sachet|unit|goutte|bo[iî]te|inhalation|bouff|pulv|application|injection|stylo|patch|dose|cuill|UI le|UI matin|UI au)|[àa] (?:prendre|boire|appliquer)|le matin|le soir|le midi|matin|midi|soir|au coucher|par jour|par mois|par semaine|si besoin|si douleur|pendant)/;
+const UNITE = /^(µg|ug|mcg|mg|g|ml|ui|%|\/|mg\/ml|µg\/ml|ug\/|mg\/)$/i;
+const MOTS_EXCLUS = /^(DOCTEUR|DR|PROFESSEUR|PR|MONSIEUR|MADAME|MME|MR|PRESCRIPTIONS?|AFFECTION|MALADIES?|MONTANT|PHARMACIE|ORDONNANCE|RENOUVELLEMENT|RPPS|ADELI|FINESS|TEL|TÉL|FAX|PARIS|NOM|PRENOM|PRÉNOM|DATE|SIGNATURE|CABINET|CENTRE|HOPITAL|HÔPITAL|N°|NO|AM|QSP|ALD|BIZONE|MEMBRE|DIPLOMEE|DIPLÔMÉE)$/;
+
+function nettoyer(l) {
+  return l.replace(/[|_•·*»«©®{}<>#~]+/g, ' ').replace(/^[^A-Za-zÀ-ÿ0-9]+/, '').replace(/\s+/g, ' ').trim();
+}
+
+// Une ligne de médicament commence par un mot en MAJUSCULES (le nom), suivi souvent du dosage
+function debutMedicament(l) {
+  const mots = l.split(' ');
+  const premier = mots[0] || '';
+  if (!MAJ.test(premier) || !/[A-ZÀ-Þ]{2,}/.test(premier)) return false;
+  if (premier.length < 3 && !(mots.slice(1, 3).every(m => MAJ.test(m)) && mots.length >= 3)) return false;
+  if (MOTS_EXCLUS.test(premier.replace(/[.:]/g, ''))) return false;
+  // au moins deux mots « techniques » (majuscules, dosage) au début
+  const techniques = mots.slice(0, 3).filter(m => MAJ.test(m) || /^\(/.test(m)).length;
+  return techniques >= 2 || (mots.length <= 3 && premier.length >= 5);
+}
+
+// Découpe « NOM DOSAGE FORME (DCI) posologie… »
+function decouper(l) {
+  let dci = '';
+  const p = l.match(/\(([^)]{3,80})\)/);
+  if (p) dci = p[1].trim();
+  const sansDci = l.replace(/\([^)]*\)?/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = sansDci.match(RE_POSO_DEBUT);
+  let nom = sansDci, poso = '';
+  if (m && m.index > 3) { nom = sansDci.slice(0, m.index).trim(); poso = sansDci.slice(m.index).trim(); }
+  // coupe ce qui suit le dernier mot en majuscules/dosage
+  const mots = nom.split(' ');
+  let fin = mots.length;
+  for (let lIndex = 1; lIndex < mots.length; lIndex++) {
+    if (!(MAJ.test(mots[lIndex]) || /^\d/.test(mots[lIndex]) || UNITE.test(mots[lIndex]))) { fin = lIndex; break; }
+  }
+  if (fin < mots.length) { poso = (mots.slice(fin).join(' ') + ' ' + poso).trim(); nom = mots.slice(0, fin).join(' '); }
+  return { nom, dci, posologie: poso };
+}
+
+export function extrairePropositions(lignesBrutes) {
+  const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/)).map(nettoyer).filter(l => l.length > 2);
+  const res = [];
+  let courant = null;
+  for (const l of lignes) {
+    if (debutMedicament(l)) {
+      const d = decouper(l);
+      courant = { ligne: l, nom: d.nom, dci: d.dci, posologie: d.posologie };
+      res.push(courant);
+    } else if (courant && /^(\d|[a-zà-ÿ]|IOUI|\dUI)/.test(l) && courant.posologie.length < 220) {
+      // ligne de posologie qui suit le médicament
+      if (/[a-zà-ÿ]{3,}/.test(l)) courant.posologie = (courant.posologie + ' ' + l).trim();
+    } else {
+      courant = null;
+    }
+  }
+  for (const p of res) {
+    // retire les débris de fin de ligne (tampons lus en travers : « ; 1 », « MANTANT AMF »…)
+    const t = p.posologie.replace(/\s+/g, ' ').replace(/^[^\wÀ-ÿ]+/, '').trim().split(' ');
+    while (t.length && !/[a-zà-ÿ]{2,}/.test(t[t.length - 1])) t.pop();
+    p.posologie = t.join(' ');
+    p.duree = lireDuree(p.posologie);
   }
   return res;
 }
 
-// Premier mot significatif d'une ligne (souvent le nom commercial)
-export function motCle(ligne) {
-  const mots = ligne.normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^A-Za-z0-9-]+/).filter(m => m.length >= 4 && !/^\d/.test(m));
-  return mots[0] || '';
+function lireDuree(t) {
+  const m = (t || '').toLowerCase().match(/pendant\s+(\d+)\s*(jours?|j\b|semaines?|mois)/);
+  if (!m) return null;
+  return { n: parseInt(m[1], 10), unite: m[2].startsWith('s') ? 'semaine' : m[2].startsWith('m') ? 'mois' : 'jour' };
+}
+
+export function devinerMoments(t) {
+  const s = (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const res = [];
+  if (/matin/.test(s)) res.push('matin');
+  if (/midi/.test(s)) res.push('midi');
+  if (/soir/.test(s)) res.push('soir');
+  if (/coucher/.test(s)) res.push('coucher');
+  if (/si besoin|si douleur/.test(s)) res.push('besoin');
+  return res;
+}
+
+// Distance d'édition (pour retrouver « SUKGILINE » → « SURGILINE »)
+export function distance(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  }
+  return d[a.length][b.length];
+}
+
+// ---------- En-tête de l'ordonnance : médecin et date ----------
+const SPECIALITES = /\b(m[ée]decin g[ée]n[ée]raliste|m[ée]decine g[ée]n[ée]rale|g[ée]n[ée]raliste|cardiologue|dermatologue|endocrinologue|diab[ée]tologue|gastro-ent[ée]rologue|gastroent[ée]rologue|h[ée]patologue|gyn[ée]cologue|obst[ée]tricien(?:ne)?|neurologue|ophtalmologiste|ophtalmologue|oto-rhino-laryngologiste|orl|p[ée]diatre|pneumologue|psychiatre|radiologue|rhumatologue|urologue|n[ée]phrologue|chirurgien(?:ne)?(?: [a-zéèàç-]+)?|anesth[ée]siste|allergologue|angiologue|g[ée]riatre|h[ée]matologue|oncologue|canc[ée]rologue|infectiologue|interniste|m[ée]decine interne|biologiste|stomatologue|phl[ée]bologue|addictologue|nutritionniste|m[ée]decin du sport|kin[ée]sith[ée]rapeute|dentiste|chirurgien-dentiste|sage-femme|infirmi[eè]re?)\b/gi;
+
+export function extraireEntete(lignesBrutes) {
+  const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/)).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const texte = lignes.join('\n');
+  const res = { nom: '', specialite: '', telephone: '', adresse: '', rpps: '', date: '' };
+  const n = texte.match(/\b(?:Docteur|Dr\.?|Professeur|Pr\.?)\s+((?:[A-ZÀ-Þ][A-Za-zÀ-ÿ'’\-]+\s*){1,4})/);
+  if (n) res.nom = 'Dr ' + n[1].trim().split(/\s+/).slice(0, 4).map(m => m.charAt(0) + m.slice(1).toLowerCase()).join(' ');
+  const sp = [...new Set((texte.match(SPECIALITES) || []).map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()))];
+  if (sp.length) res.specialite = sp.slice(0, 2).join(' – ');
+  const t = texte.match(/T[ée]l(?:[ée]phone)?\.?\s*:?\s*((?:\+33\s?|0)\d(?:[\s.]?\d{2}){4})/i);
+  if (t) res.telephone = t[1].replace(/[\s.]/g, '').replace(/(\d{2})(?=\d)/g, '$1 ').trim();
+  const rue = texte.match(/\b\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|all[ée]e|chemin|impasse|quai|cours|route|square|villa|rond-point)\s+[A-Za-zÀ-ÿ'’\- ]{2,40}/i);
+  const cp = texte.match(/\b\d{5}\s+[A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\- ]{1,30}/);
+  res.adresse = [rue && rue[0].trim(), cp && cp[0].replace(/\s+(?:T[ée]l.*)$/i, '').trim()].filter(Boolean).join('\n');
+  const r = texte.match(/\b(10\d{9})\b/);
+  if (r) res.rpps = r[1];
+  const d = texte.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texte.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/);
+  if (d) {
+    const iso = `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}`;
+    if (!isNaN(new Date(iso + 'T12:00:00'))) res.date = iso;
+  }
+  return res;
 }
