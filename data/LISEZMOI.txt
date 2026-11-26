@@ -1,0 +1,3 @@
+Dossier facultatif : déposez ici CIS_bdpm.txt et CIS_COMPO_bdpm.txt
+(téléchargés sur https://base-donnees-publique.medicaments.gouv.fr, rubrique Téléchargement)
+pour pouvoir les importer depuis l'app avec « Charger depuis le dossier data du site ».

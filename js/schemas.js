@@ -1,0 +1,102 @@
+// Description des fiches : sert à générer les formulaires et les listes.
+export const MOMENTS = [
+  { v: 'matin', l: 'Matin' }, { v: 'midi', l: 'Midi' }, { v: 'soir', l: 'Soir' },
+  { v: 'coucher', l: 'Coucher' }, { v: 'besoin', l: 'Si besoin' }
+];
+
+export const TYPES_CONTACT = ['Médecin', 'Pharmacie', 'Laboratoire', 'Établissement', 'Infirmier·ère', 'Kinésithérapeute', 'Dentiste', 'Autre'];
+export const TYPES_EXAMEN = ['Prise de sang', 'Analyse d’urine', 'Radiographie', 'Échographie', 'Scanner', 'IRM', 'ECG', 'Consultation', 'Intervention', 'Autre'];
+export const VACCINS_COURANTS = ['Grippe', 'Covid-19', 'DTP (diphtérie, tétanos, polio)', 'Hépatite B', 'Pneumocoque', 'Zona', 'Méningocoque', 'ROR', 'Coqueluche', 'Fièvre jaune'];
+export const RANGS = ['Dose unique', '1re dose', '2e dose', '3e dose', 'Rappel'];
+
+export const SCHEMAS = {
+  medecins: {
+    titre: 'Médecins et contacts', singulier: 'contact', icone: 'medecin',
+    champs: [
+      { k: 'nom', l: 'Nom', t: 'text', requis: true, aide: 'ex. Dr Martin Dupont' },
+      { k: 'type', l: 'Type', t: 'select', options: TYPES_CONTACT, defaut: 'Médecin' },
+      { k: 'specialite', l: 'Spécialité', t: 'text', liste: ['Médecin généraliste', 'Cardiologue', 'Dermatologue', 'Gastro-entérologue', 'Ophtalmologue', 'ORL', 'Pneumologue', 'Rhumatologue', 'Endocrinologue', 'Neurologue', 'Radiologue', 'Chirurgien', 'Urologue', 'Psychiatre'] },
+      { k: 'traitant', l: 'Médecin traitant', t: 'bool' },
+      { k: 'etablissement', l: 'Cabinet / établissement', t: 'text' },
+      { k: 'adresse', l: 'Adresse', t: 'textarea' },
+      { k: 'telephone', l: 'Téléphone', t: 'tel' },
+      { k: 'email', l: 'E-mail', t: 'email' },
+      { k: 'notes', l: 'Notes', t: 'textarea', aide: 'secrétariat, délais de rendez-vous…' }
+    ]
+  },
+  medicaments: {
+    titre: 'Médicaments', singulier: 'médicament', icone: 'pilule',
+    champs: [
+      { k: 'nom', l: 'Nom commercial', t: 'text', requis: true, aide: 'ex. Doliprane' },
+      { k: 'generique', l: 'Nom générique (molécule)', t: 'text', aide: 'ex. paracétamol' },
+      { k: 'dosage', l: 'Dosage', t: 'text', aide: 'ex. 1000 mg' },
+      { k: 'forme', l: 'Forme', t: 'text', liste: ['comprimé', 'comprimé pelliculé', 'gélule', 'sachet', 'sirop', 'collyre', 'pommade', 'crème', 'gel', 'injectable', 'patch', 'spray'] },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ]
+  },
+  ordonnances: {
+    titre: 'Ordonnances', singulier: 'ordonnance', icone: 'ordonnance',
+    champs: [
+      { k: 'date', l: 'Date de l’ordonnance', t: 'date', requis: true, defautAujourdhui: true },
+      { k: 'medecinId', l: 'Médecin prescripteur', t: 'ref', ref: 'medecins' },
+      { k: 'objet', l: 'Objet', t: 'text', aide: 'ex. traitement de fond, suite opératoire…' },
+      { k: 'validite', l: 'Valable jusqu’au', t: 'date' },
+      { k: 'renouvelable', l: 'Renouvelable', t: 'bool' },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ]
+  },
+  traitements: {
+    titre: 'Traitements', singulier: 'traitement', icone: 'calendrier',
+    champs: [
+      { k: 'medicamentId', l: 'Médicament', t: 'ref', ref: 'medicaments', requis: true },
+      { k: 'ordonnanceId', l: 'Ordonnance', t: 'ref', ref: 'ordonnances' },
+      { k: 'posologie', l: 'Posologie (telle qu’écrite sur l’ordonnance)', t: 'textarea', aide: 'ex. 1 comprimé matin et soir pendant 5 jours' },
+      { k: 'moments', l: 'Moments de prise', t: 'moments' },
+      { k: 'debut', l: 'Début', t: 'date', defautAujourdhui: true },
+      { k: 'fin', l: 'Fin', t: 'date', aide: 'vide = traitement au long cours' },
+      { k: 'arrete', l: 'Traitement arrêté', t: 'bool' },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ]
+  },
+  examens: {
+    titre: 'Examens et interventions', singulier: 'examen', icone: 'examen',
+    champs: [
+      { k: 'date', l: 'Date', t: 'date', requis: true, defautAujourdhui: true },
+      { k: 'type', l: 'Type', t: 'select', options: TYPES_EXAMEN, defaut: 'Prise de sang' },
+      { k: 'intitule', l: 'Intitulé', t: 'text', requis: true, aide: 'ex. Bilan lipidique, IRM du genou droit' },
+      { k: 'prescripteurId', l: 'Prescrit par', t: 'ref', ref: 'medecins' },
+      { k: 'realisateurId', l: 'Réalisé par (médecin, laboratoire, établissement)', t: 'ref', ref: 'medecins' },
+      { k: 'ordonnanceId', l: 'Ordonnance liée', t: 'ref', ref: 'ordonnances' },
+      { k: 'motif', l: 'Motif', t: 'text' },
+      { k: 'conclusion', l: 'Conclusion / compte rendu', t: 'textarea' },
+      { k: 'resultats', l: 'Résultats chiffrés', t: 'resultats' },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ]
+  },
+  vaccins: {
+    titre: 'Vaccins', singulier: 'vaccin', icone: 'vaccin',
+    champs: [
+      { k: 'vaccin', l: 'Vaccin', t: 'text', requis: true, liste: VACCINS_COURANTS },
+      { k: 'nomCommercial', l: 'Nom commercial', t: 'text' },
+      { k: 'date', l: 'Date de la dose', t: 'date', requis: true, defautAujourdhui: true },
+      { k: 'rang', l: 'Dose', t: 'select', options: RANGS, defaut: 'Dose unique' },
+      { k: 'lot', l: 'Numéro de lot', t: 'text' },
+      { k: 'vaccinateurId', l: 'Vacciné par', t: 'ref', ref: 'medecins' },
+      { k: 'lieu', l: 'Lieu', t: 'text', aide: 'pharmacie, cabinet, centre…' },
+      { k: 'ordonnanceId', l: 'Ordonnance (facultatif)', t: 'ref', ref: 'ordonnances' },
+      { k: 'prochainRappel', l: 'Prochain rappel prévu', t: 'date' },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ]
+  }
+};
+
+export const CHAMPS_URGENCE = [
+  { k: 'nom', l: 'Nom et prénom', t: 'text' },
+  { k: 'naissance', l: 'Date de naissance', t: 'date' },
+  { k: 'groupeSanguin', l: 'Groupe sanguin', t: 'select', options: ['', 'A+', 'A−', 'B+', 'B−', 'AB+', 'AB−', 'O+', 'O−'] },
+  { k: 'allergies', l: 'Allergies et intolérances', t: 'textarea' },
+  { k: 'antecedents', l: 'Antécédents importants', t: 'textarea' },
+  { k: 'contactNom', l: 'Personne à prévenir', t: 'text' },
+  { k: 'contactTel', l: 'Téléphone de la personne à prévenir', t: 'tel' },
+  { k: 'notes', l: 'Autres informations', t: 'textarea', aide: 'appareillage, directives anticipées, n° de sécurité sociale si tu le souhaites…' }
+];

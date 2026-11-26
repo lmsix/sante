@@ -1,0 +1,57 @@
+# Mon dossier santé — application web pour iPhone (PWA)
+
+Ordonnances, médicaments, traitements, examens et interventions, vaccins, médecins et fiche urgence.
+**Toutes les données restent sur l'iPhone** (IndexedDB). Le site ne sert qu'à livrer le code de l'application.
+
+## 1. Mettre l'app en ligne (GitHub Pages, gratuit)
+
+GitHub Pages est gratuit pour un dépôt **public**. Seul le code de l'app y est publié, jamais tes données.
+
+1. Crée un compte sur github.com (si tu n'en as pas).
+2. Crée un nouveau dépôt, par exemple `sante`, en **Public**.
+3. Dans le dépôt : **Add file › Upload files**, puis glisse **le contenu** du dossier `pwa` (pas le dossier lui-même) : `index.html`, `app.css`, `sw.js`, `manifest.webmanifest`, `.nojekyll` et les dossiers `js`, `icons`, `lang`, `vendor`, `data`. Valide avec **Commit changes**.
+4. **Settings › Pages** : sous « Build and deployment », Source = **Deploy from a branch**, branche `main`, dossier `/ (root)`, puis **Save**.
+5. Au bout d'une minute ou deux, l'adresse s'affiche : `https://<ton-identifiant>.github.io/sante/`.
+
+Variante : n'importe quel serveur web en **HTTPS** convient (par exemple le dossier web de ton serveur 4D), en copiant le contenu de `pwa` tel quel.
+
+## 2. Installer sur l'iPhone
+
+1. Ouvre l'adresse dans **Safari**.
+2. Touche **Partager › Sur l'écran d'accueil**, laisse « Ouvrir comme app web » activé, puis **Ajouter**.
+3. Ouvre toujours l'app **depuis son icône** : c'est là que tes données sont stockées (Safari a un stockage séparé).
+
+## 3. Premiers pas conseillés
+
+1. **Plus › Sauvegarde et réglages › Base des médicaments** : télécharge `CIS_bdpm.txt` et `CIS_COMPO_bdpm.txt` sur base-donnees-publique.medicaments.gouv.fr (rubrique Téléchargement), puis importe-les (les deux en même temps). Cela permet de reconnaître les médicaments et de remplir le nom générique. Autre solution : dépose-les dans le dossier `data` du site, puis touche « Charger depuis le dossier data du site ».
+   Note : en janvier 2027 la base devient « Info Médicament » et ses formats de fichiers évoluent. Si l'import ne reconnaît plus les fichiers, le code à adapter est dans `js/app.js` (fonction `importer`).
+2. **Médecins** : crée ton médecin traitant.
+3. **Ordonnances › +** : crée l'ordonnance, ajoute sa photo, puis touche **Lire les médicaments**. La lecture se fait sur l'iPhone (Tesseract.js, modèle français) et ne fonctionne que sur les ordonnances **imprimées**. **Vérifie chaque ligne** avant de valider.
+4. **Plus › Fiche urgence** : remplis-la (pense aussi à la fiche médicale d'urgence de l'app Santé d'iOS).
+5. **Plus › Sauvegarde et réglages › Créer une sauvegarde** : choisis un mot de passe, puis « Enregistrer dans Fichiers › Dropbox ».
+
+## 4. Sauvegarde et changement de téléphone
+
+- Le fichier `.mds` est chiffré en AES-256-GCM, avec une clé dérivée du mot de passe par PBKDF2-SHA-256 (310 000 itérations). **Sans le mot de passe, il est illisible : note-le en lieu sûr.**
+- Sur un nouveau téléphone : installe l'app, puis **Restaurer une sauvegarde** et choisis le fichier dans Dropbox.
+- L'écran Aujourd'hui te rappelle de faire une sauvegarde si la dernière a plus de 30 jours.
+
+## 5. Mettre à jour l'app
+
+Remplace les fichiers sur GitHub et augmente la valeur `VERSION` dans `sw.js` (par exemple `dossier-sante-v2`). L'app récupère la nouvelle version à l'ouverture suivante (connexion requise). Tes données ne sont pas touchées.
+
+## Structure
+
+```
+index.html, app.css, manifest.webmanifest, sw.js (hors ligne)
+js/app.js        écrans, navigation, formulaires, lecture d'ordonnance, import BDPM
+js/db.js         stockage IndexedDB
+js/schemas.js    description des fiches (champs)
+js/sauvegarde.js sauvegarde et restauration chiffrées
+js/ocr.js        lecture d'ordonnance (Tesseract.js) et découpage des lignes
+js/outils.js     utilitaires (dates, images, dialogues)
+vendor/tesseract Tesseract.js 7.0.0 et son moteur (licence Apache-2.0)
+lang/            modèle français (tessdata_best_int)
+```
+
+Limites connues : pas de notifications de rappel de prise (une app web ne peut pas les programmer sans serveur ; utilise l'app Rappels ou la section Médicaments de l'app Santé d'iOS). Les valeurs « hors référence » se basent uniquement sur les intervalles que tu saisis, et l'app ne fait aucune interprétation médicale.
