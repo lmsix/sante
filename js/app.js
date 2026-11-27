@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '11';
+export const VERSION_APP = '13';
 const DATE_VERSION = '27/11/2026';
 
 const vue = $('#vue');
@@ -112,6 +112,7 @@ export function aller(hash) { location.hash = hash; }
 let consultation = false;
 let sessionMdp = ''; // mot de passe de publication, gardé en mémoire le temps de la session
 async function rendre() {
+  await abandonnerBrouillon(lireRoute().morceaux);
   consultation = (await db.reglage('role', 'principal')) === 'consultation';
   document.body.classList.toggle('consultation', consultation);
   const { morceaux, params } = lireRoute();
@@ -289,7 +290,7 @@ async function pageListe(type, params) {
   const s = SCHEMAS[type];
   if (!s) return pageJour();
   const d = await charger(...new Set([type, 'medecins', 'centres', 'medicaments', 'ordonnances']));
-  let items = d[type];
+  let items = d[type].filter(o => !o.brouillon);
   const meds = parId(d.medicaments), docs = parId(d.medecins), C = parId(d.centres);
   const q = db.normaliser(params.q || '');
   const filtreType = params.type || '';
@@ -817,7 +818,7 @@ function ajouterDuree(iso, duree) {
 async function pageLecture(ordonnanceId, docId) {
   const ord = await db.lire('ordonnances', ordonnanceId);
   if (!ord) return pageJour();
-  const retour = `#/voir/ordonnances/${ordonnanceId}`;
+  const retour = ord.brouillon ? '#/liste/ordonnances' : `#/voir/ordonnances/${ordonnanceId}`;
 
   // Variante « Coller le texte » (Texte en direct d'iOS)
   if (docId === 'texte') {
@@ -854,7 +855,7 @@ async function pageLecture(ordonnanceId, docId) {
 async function afficherPropositions(ord, lignes, doc, texteBrut) {
   const ordonnanceId = ord.id;
   const props = extrairePropositions(lignes);
-  const ent = extraireEntete(lignes, lignes.brutes);
+  const ent = extraireEntete(lignes, [...(lignes.entete || []), ...(lignes.brutes || [])]);
   const medecins = await db.tous('medecins');
   const nomFamille = ent.nom ? db.normaliser(ent.nom.split(' ').pop()) : '';
   const medExistant = (ent.rpps && medecins.find(m => m.rpps === ent.rpps)) || (nomFamille.length >= 3 && medecins.find(m => db.normaliser(m.nom).split(/\s+/).includes(nomFamille))) || null;
@@ -869,12 +870,12 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
     : p.statut === 'proche' ? `<span class="etat proche">${p.correction ? `Lu « ${esc(p.nom.split(' ')[0])} », proche de ${esc(p.correction)}` : 'Dosage à vérifier'}</span>`
     : '<span class="etat absent">Pas dans la base des médicaments</span>';
 
-  vue.innerHTML = `${entete('Vérifier les médicaments', { retour: `#/voir/ordonnances/${ordonnanceId}` })}
+  vue.innerHTML = `${entete('Vérifier les médicaments', { retour: ord.brouillon ? '#/liste/ordonnances' : `#/voir/ordonnances/${ordonnanceId}` })}
     ${doc ? `<img src="${urlBlob(doc)}" alt="Ordonnance" class="ordo-image">` : ''}
     <section class="groupe">
     <p class="discret">Compare chaque fiche avec l’ordonnance. Les lignes incertaines sont <b>décochées</b> : coche-les seulement si elles sont justes.${nbBdpm ? '' : ' Importe la base des médicaments (Sauvegarde et réglages) pour une meilleure reconnaissance.'}</p>
     ${`<article class="carte entete-ordo"><h2>En-tête de l’ordonnance</h2>
-      <label class="champ"><span>Date de l’ordonnance${ent.date ? ' (lue sur le document)' : ' (non lue : vérifie-la)'}</span><input type="date" id="date-ordo" value="${esc(ent.date || ord.date)}"></label>
+      <label class="champ"><span>Date de l’ordonnance${ent.date ? (ent.dateSure ? ' (lue sur le document)' : ' (lue sous un tampon : vérifie-la)') : ' (non lue : vérifie-la)'}</span><input type="date" id="date-ordo" value="${esc(ent.date || ord.date)}"></label>
       ${ent.nom ? (medExistant ? `<p>Médecin reconnu : <b>${esc(medExistant.nom)}</b>, déjà dans ta liste.</p>
           ${medActuel && medActuel.id === medExistant.id ? '' : `<label class="interrupteur"><input type="checkbox" id="med-associer" checked><span>Associer l’ordonnance à ce médecin</span></label>`}`
         : `<label class="interrupteur"><input type="checkbox" id="med-creer" ${medActuel ? '' : 'checked'}><span>Créer ce médecin et l’associer à l’ordonnance</span></label>
@@ -906,7 +907,7 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
       ${p.duree ? `<p class="discret">Fin calculée : ${esc(dateFr(ajouterDuree(ord.date, p.duree)))} (${p.duree.n} ${p.duree.unite}${p.duree.n > 1 && p.duree.unite !== 'mois' ? 's' : ''})</p>` : ''}
     </article>`; }).join('')}</div>
     <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texteBrut || lignes.join('\n'))}</pre></details>
-    <div class="actions collantes"><a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(ordonnanceId)}&debut=${esc(ord.date)}">Ajouter à la main</a>
+    <div class="actions collantes">${ord.brouillon ? '<a class="btn danger secondaire" href="#/liste/ordonnances">Annuler l’import</a>' : ''}<a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(ordonnanceId)}&debut=${esc(ord.date)}">Ajouter à la main</a>
     ${true ? `<button class="btn" id="valider">${props.length ? 'Enregistrer' : 'Enregistrer l’en-tête'}</button>` : ''}</div></section>`;
 
   $$('.proposition [name="garder"]').forEach(c => c.addEventListener('change', () => c.closest('.proposition').classList.toggle('incertaine', !c.checked)));
@@ -929,6 +930,8 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
   };
   const bv = $('#valider');
   if (bv) bv.onclick = async () => {
+    if (ord.brouillon) { delete ord.brouillon; await db.enregistrer('ordonnances', ord); }
+    brouillon = null;
     await appliquerEntete();
     let n = 0;
     for (const art of $$('.proposition')) {
@@ -962,16 +965,42 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
 }
 
 // ---------- Lecture d'un compte rendu de laboratoire ----------
+// Un import (ordonnance ou compte rendu) reste un brouillon tant qu'il n'est pas enregistré depuis l'écran de vérification.
+// Si on quitte cet écran autrement, le brouillon et son document sont supprimés.
+let brouillon = null; // { type, id, page }
+
+async function supprimerFiche(type, id) {
+  if (type === 'ordonnances') for (const t of (await db.tous('traitements')).filter(t => t.ordonnanceId === id)) await db.supprimer('traitements', t.id);
+  for (const doc of await db.documentsDe(type, id)) { await db.supprimer('documents', doc.id); oublierUrl(doc.id); }
+  await db.supprimer(type, id);
+}
+
+async function abandonnerBrouillon(routeSuivante) {
+  if (!brouillon) return;
+  const { page, id } = brouillon;
+  const [p, a] = routeSuivante;
+  if (p === page && a === id) return; // on reste sur l'écran de vérification
+  const b = brouillon; brouillon = null;
+  const fiche = await db.lire(b.type, b.id);
+  if (fiche && fiche.brouillon) { await supprimerFiche(b.type, b.id); toast('Import annulé'); }
+}
+
+async function nettoyerBrouillons() {
+  for (const type of ['ordonnances', 'examens']) for (const f of await db.tous(type)) if (f.brouillon) await supprimerFiche(type, f.id);
+}
+
 async function importerOrdonnance(fichier, ord = null) {
   const blob = await compresserImage(fichier);
-  const o = ord || await db.enregistrer('ordonnances', { date: aujourdhui() });
+  const o = await db.enregistrer('ordonnances', { ...(ord || { date: aujourdhui() }), brouillon: true });
+  brouillon = { type: 'ordonnances', id: o.id, page: 'lecture' };
   const doc = await db.enregistrer('documents', { parentType: 'ordonnances', parentId: o.id, role: null, nom: fichier.name, mime: fichier.type === 'application/pdf' ? 'application/pdf' : (blob.type || fichier.type), blob, ajouteLe: new Date().toISOString() });
   aller(`#/lecture/${o.id}/${doc.id}`);
 }
 
 async function importerCompteRendu(fichier) {
   const blob = await compresserImage(fichier);
-  const ex = await db.enregistrer('examens', { date: aujourdhui(), type: 'Prise de sang', intitule: 'Bilan biologique', resultats: [] });
+  const ex = await db.enregistrer('examens', { date: aujourdhui(), type: 'Prise de sang', intitule: 'Bilan biologique', resultats: [], brouillon: true });
+  brouillon = { type: 'examens', id: ex.id, page: 'resultats' };
   const doc = await db.enregistrer('documents', { parentType: 'examens', parentId: ex.id, role: null, nom: fichier.name, mime: fichier.type === 'application/pdf' ? 'application/pdf' : (blob.type || fichier.type), blob, ajouteLe: new Date().toISOString() });
   aller(`#/resultats/${ex.id}/${doc.id}`);
 }
@@ -986,7 +1015,7 @@ async function pageResultats(examenId, docId) {
   const ex = await db.lire('examens', examenId);
   const doc = await db.lire('documents', docId);
   if (!ex || !doc) return pageJour();
-  const retour = `#/voir/examens/${examenId}`;
+  const retour = ex.brouillon ? '#/liste/examens' : `#/voir/examens/${examenId}`;
   const estPdf = doc.mime === 'application/pdf';
   vue.innerHTML = `${entete('Lecture des résultats', { retour })}
     <div id="etat-lecture" class="carte"><p>Lecture du compte rendu… <b id="pct"></b></p><div class="jauge"><span id="barre" style="width:0%"></span></div>
@@ -1029,7 +1058,7 @@ async function pageResultats(examenId, docId) {
       </tbody></table></div>` : '<p class="carte">Aucun résultat reconnu. Si c’est une photo ou un scan, la reconnaissance a pu échouer : saisis les valeurs à la main (crayon sur la fiche de l’examen).</p>'}
     </section>
     <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(lignes.join('\n'))}</pre></details>
-    <div class="actions collantes"><button class="btn" id="enregistrer-res">Enregistrer</button></div>`;
+    <div class="actions collantes">${ex.brouillon ? '<a class="btn danger secondaire" href="#/liste/examens">Annuler l’import</a>' : ''}<button class="btn" id="enregistrer-res">Enregistrer</button></div>`;
 
   const fusionner = (existants, nouveaux) => {
     const res = (existants || []).slice();
@@ -1041,6 +1070,8 @@ async function pageResultats(examenId, docId) {
   };
 
   $('#enregistrer-res').onclick = async () => {
+    delete ex.brouillon;
+    brouillon = null;
     if ($('#r-date') && $('#r-date').checked) ex.date = ent.date;
     else if (!dateDiff && ent.date) ex.date = ent.date;
     if ($('#r-labo-creer') && $('#r-labo-creer').checked) {
@@ -1336,7 +1367,7 @@ async function migrerFrequences() {
   }
   await db.definirReglage('migrationFrequences', true);
 }
-migrerCentres().then(migrerFrequences).catch(console.error).finally(rendre);
+migrerCentres().then(migrerFrequences).then(nettoyerBrouillons).catch(console.error).finally(rendre);
 db.demanderPersistance();
 if ('serviceWorker' in navigator) {
   // Vérifie une nouvelle version à chaque ouverture ; quand elle est installée, la page se recharge une fois toute seule.

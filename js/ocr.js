@@ -43,7 +43,30 @@ export async function lireImage(image, progression) {
   const res = lignes.length ? lignes : (data.text || '').split(/\r?\n/);
   // texte complet, mots peu sûrs compris : utile pour le téléphone ou la date, souvent sous un tampon
   res.brutes = brutes.length ? brutes : res;
+  res.entete = await lireEntete(image);
   return res;
+}
+
+// Deuxième lecture, plus fine, du haut de la page (médecin, téléphone, adresse) : ces petits caractères sont souvent sous un tampon
+async function lireEntete(source) {
+  try {
+    let src = source;
+    if (!(source instanceof HTMLCanvasElement)) src = await createImageBitmap(source);
+    const L = src.width, H = src.height;
+    const hauteur = Math.round(H * 0.33);
+    const facteur = Math.min(2, 3200 / L);
+    const c = document.createElement('canvas');
+    c.width = Math.round(L * facteur); c.height = Math.round(hauteur * facteur);
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, 0, 0, L, hauteur, 0, 0, c.width, c.height);
+    const { data } = await travailleur.recognize(c, {}, { blocks: true });
+    const lignes = [];
+    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) lignes.push((l.words || []).map(w => w.text).join(' '));
+    return lignes;
+  } catch (e) {
+    return [];
+  }
 }
 
 let promessePdf = null;
@@ -84,6 +107,7 @@ export async function lirePdf(blob, progression, hauteur = 2600) {
     const lues = await lireImage(canvas, p => progression && progression(Math.round(((lIndex - 1) * 100 + p) / nbPages)));
     lignes.push(...lues);
     brutes.push(...(lues.brutes || lues));
+    if (lIndex === 1) lignes.entete = lues.entete || [];
   }
   lignes.brutes = brutes;
   return lignes;
@@ -247,19 +271,41 @@ export function extraireEntete(lignesBrutes, complet = null) {
   const sp = [...new Set((texte.match(SPECIALITES) || []).map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()))];
   if (sp.length) res.specialite = sp.slice(0, 2).join(' – ');
   const texteComplet = complet ? complet.join('\n') : texte;
-  const RE_TEL = /T[ée]l(?:[ée]phone)?\.?\s*:?\s*((?:\+33\s?|0)\d(?:[\s.,]{0,2}\d{2}){4})/i;
+  // Téléphone : « Tél » puis 10 chiffres, en tolérant les séparateurs abîmés (« 01,77,45 67 60 »)
+  const RE_TEL = /T[ée]l(?:[ée]phone)?[^0-9\n]{0,6}((?:\+33|0)\s?[1-9](?:[^0-9\n]{0,3}\d){8})/i;
   const t = texte.match(RE_TEL) || texteComplet.match(RE_TEL);
-  if (t) res.telephone = t[1].replace(/[\s.,]/g, '').replace(/(\d{2})(?=\d)/g, '$1 ').trim();
-  const rue = texte.match(/\b\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|all[ée]e|chemin|impasse|quai|cours|route|square|villa|rond-point)\s+[A-Za-zÀ-ÿ'’\- ]{2,40}/i);
-  const cp = texte.match(/\b\d{5}\s+[A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\- ]{1,30}/);
-  res.adresse = [rue && rue[0].trim(), cp && cp[0].replace(/\s+(?:T[ée]l.*)$/i, '').trim()].filter(Boolean).join('\n');
+  if (t) res.telephone = t[1].replace(/^\+33\s?/, '0').replace(/\D/g, '').replace(/(\d{2})(?=\d)/g, '$1 ').trim();
+  // Adresse : la rue, puis le code postal et la ville qui la suivent (pas ceux du tampon de la pharmacie)
+  const RE_RUE = /\b\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|all[ée]e|chemin|impasse|quai|cours|route|square|villa|rond-point)\s+[A-Za-zÀ-ÿ'’\- ]{2,40}/i;
+  const RE_CP = /\b(\d{5})[ \t]+([A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\-]{2,}(?:[ \t]+(?:CEDEX|[A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\-]{3,}))?)/;
+  let rue = null, cp = null;
+  // « TS015 » lu à la place de « 75015 » : on corrige les lettres prises pour des chiffres dans les codes postaux
+  const corrigerCP = t => t.replace(/\b[0-9OISTBZ]{5}\b/g, m => (m.match(/\d/g) || []).length >= 3 ? m.replace(/O/g, '0').replace(/I/g, '1').replace(/S/g, '5').replace(/T/g, '7').replace(/B/g, '8').replace(/Z/g, '2') : m);
+  for (const src of [texte, corrigerCP(texteComplet)]) {
+    const m = src.match(RE_RUE);
+    if (!m) continue;
+    rue = rue || m[0].trim();
+    const apres = src.slice(m.index + m[0].length, m.index + m[0].length + 160);
+    const c = apres.match(RE_CP);
+    if (c) { cp = `${c[1]} ${c[2]}`; break; }
+  }
+  if (!cp) { const c = texte.match(RE_CP); if (c) cp = `${c[1]} ${c[2]}`; }
+  res.adresse = [rue, cp].filter(Boolean).join('\n');
   const r = texte.match(/\b(10\d{9})\b/);
   if (r) res.rpps = r[1];
   const d = texte.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texte.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/)
     || texteComplet.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texteComplet.match(/,\s*(\d{2})\/(\d{2})\/(20\d{2})\b/);
   if (d) {
     const iso = `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}`;
-    if (!isNaN(new Date(iso + 'T12:00:00'))) res.date = iso;
+    if (!isNaN(new Date(iso + 'T12:00:00'))) { res.date = iso; res.dateSure = true; }
+  }
+  if (!res.date) {
+    // Dernier recours (date sous un tampon) : la plus ancienne date récente du document, à vérifier
+    const aujourdhuiIso = new Date().toISOString().slice(0, 10);
+    const limite = (new Date().getFullYear() - 2) + '-01-01';
+    const dates = [...texteComplet.matchAll(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/g)]
+      .map(x => `${x[3]}-${x[2]}-${x[1]}`).filter(x => !isNaN(new Date(x + 'T12:00:00')) && x >= limite && x <= aujourdhuiIso).sort();
+    if (dates.length) { res.date = dates[0]; res.dateSure = false; }
   }
   return res;
 }
