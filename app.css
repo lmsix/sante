@@ -216,3 +216,9 @@ dialog.plein-ecran[open]{display:flex}
 .entete-ordo .interrupteur{margin:6px 0 10px}
 .champs-med{display:grid;gap:10px;margin:0 0 8px}
 body.consultation .edition{display:none!important}
+.import-cr{margin:0 0 14px;width:100%}
+.lecture-res input{min-height:40px;padding:8px;font-size:15px;border-radius:8px;min-width:4.5em}
+.lecture-res td{padding:6px 4px}
+.lecture-res td:nth-child(2) input{min-width:12em}
+.lecture-res input[type=checkbox]{width:22px;height:22px;min-height:0;min-width:0;accent-color:var(--action)}
+.lecture-res tr.second{opacity:.75}

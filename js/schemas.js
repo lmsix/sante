@@ -101,3 +101,16 @@ export const CHAMPS_URGENCE = [
   { k: 'contactTel', l: 'Téléphone de la personne à prévenir', t: 'tel' },
   { k: 'notes', l: 'Autres informations', t: 'textarea', aide: 'appareillage, directives anticipées, n° de sécurité sociale si tu le souhaites…' }
 ];
+
+// Analyses courantes et unité habituelle (les valeurs de référence ne sont pas pré-remplies : elles dépendent du laboratoire)
+export const ANALYSES = [
+  ['Glycémie à jeun', 'g/L'], ['Hémoglobine glyquée (HbA1c)', '%'], ['Microalbuminurie', 'mg/24h'], ['Rapport albuminurie / créatininurie', 'mg/mmol'],
+  ['Cholestérol total', 'g/L'], ['Cholestérol HDL', 'g/L'], ['Cholestérol LDL', 'g/L'], ['Cholestérol non-HDL', 'g/L'], ['Triglycérides', 'g/L'],
+  ['Créatinine', 'µmol/L'], ['D.F.G. selon la formule CKD-EPI', 'ml/mn/1.73m²'], ['Urée', 'mmol/L'], ['Acide urique', 'µmol/L'],
+  ['ASAT (TGO)', 'UI/L'], ['ALAT (TGP)', 'UI/L'], ['Gamma-GT', 'UI/L'], ['Phosphatases alcalines', 'UI/L'], ['Bilirubine totale', 'µmol/L'],
+  ['Hémoglobine', 'g/dL'], ['Hématocrite', '%'], ['Globules rouges', 'T/L'], ['Globules blancs (leucocytes)', 'G/L'], ['Plaquettes', 'G/L'], ['VGM', 'fL'],
+  ['Ferritine', 'µg/L'], ['Fer sérique', 'µmol/L'], ['Coefficient de saturation de la transferrine', '%'],
+  ['Sodium', 'mmol/L'], ['Potassium', 'mmol/L'], ['Chlore', 'mmol/L'], ['Calcium', 'mmol/L'], ['Magnésium', 'mmol/L'], ['Phosphore', 'mmol/L'],
+  ['TSH', 'mUI/L'], ['T4 libre', 'pmol/L'], ['Vitamine D (25-OH)', 'ng/mL'], ['Vitamine B12', 'pmol/L'], ['Folates (vitamine B9)', 'nmol/L'],
+  ['CRP', 'mg/L'], ['Vitesse de sédimentation', 'mm/h'], ['PSA total', 'ng/mL'], ['INR', ''], ['TP (taux de prothrombine)', '%'], ['Protéines totales', 'g/L'], ['Albumine', 'g/L']
+];

@@ -57,21 +57,13 @@ async function chargerPdf() {
 export async function lirePdf(blob, progression) {
   const pdfjs = await chargerPdf();
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
-  const nbPages = Math.min(doc.numPages, 3);
+  const nbPages = Math.min(doc.numPages, 6);
   let lignes = [];
-  // 1. Texte intégré (ordonnance numérique)
+  // 1. Texte intégré (PDF numérique)
   for (let lIndex = 1; lIndex <= nbPages; lIndex++) {
     const page = await doc.getPage(lIndex);
     const contenu = await page.getTextContent();
-    let ligne = '', yPrec = null;
-    for (const it of contenu.items) {
-      const y = Math.round(it.transform[5]);
-      if (yPrec !== null && Math.abs(y - yPrec) > 3) { lignes.push(ligne.trim()); ligne = ''; }
-      ligne += it.str + (it.hasEOL ? '' : ' ');
-      yPrec = y;
-      if (it.hasEOL) { lignes.push(ligne.trim()); ligne = ''; yPrec = null; }
-    }
-    if (ligne.trim()) lignes.push(ligne.trim());
+    lignes.push(...lignesDepuisItems(contenu.items));
   }
   lignes = lignes.filter(Boolean);
   if (lignes.join('').length > 80) return lignes;
@@ -209,4 +201,27 @@ export function extraireEntete(lignesBrutes) {
     if (!isNaN(new Date(iso + 'T12:00:00'))) res.date = iso;
   }
   return res;
+}
+
+// Regroupe les morceaux de texte d'une page PDF en lignes, de haut en bas et de gauche à droite.
+// Un grand espace horizontal entre deux morceaux devient « | » (séparateur de colonnes).
+export function lignesDepuisItems(items) {
+  const morceaux = items.filter(it => it.str && it.str.trim()).map(it => ({ x: it.transform[4], y: it.transform[5], l: it.width || 0, t: it.str }));
+  morceaux.sort((a, b) => b.y - a.y || a.x - b.x);
+  const lignes = [];
+  for (const m of morceaux) {
+    const ligne = lignes.find(L => Math.abs(L.y - m.y) <= 2.5);
+    if (ligne) ligne.m.push(m); else lignes.push({ y: m.y, m: [m] });
+  }
+  lignes.sort((a, b) => b.y - a.y);
+  return lignes.map(L => {
+    L.m.sort((a, b) => a.x - b.x);
+    let txt = '', fin = null;
+    for (const m of L.m) {
+      if (fin !== null) txt += (m.x - fin > 14) ? ' | ' : (m.x - fin > 1.5 ? ' ' : '');
+      txt += m.t;
+      fin = m.x + m.l;
+    }
+    return txt.replace(/\s+/g, ' ').trim();
+  }).filter(Boolean);
 }

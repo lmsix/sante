@@ -1,8 +1,8 @@
 // Service worker : l'app fonctionne hors ligne. Il ne met en cache que le code de l'app, jamais tes données.
-const VERSION = 'dossier-sante-v3';
+const VERSION = 'dossier-sante-v4';
 const COQUILLE = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/db.js', 'js/outils.js', 'js/schemas.js', 'js/sauvegarde.js', 'js/ocr.js',
+  'js/app.js', 'js/labo.js', 'js/db.js', 'js/outils.js', 'js/schemas.js', 'js/sauvegarde.js', 'js/ocr.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   // module de lecture d'ordonnance, mis en cache dès l'installation pour fonctionner sans le site
   'vendor/tesseract/tesseract.min.js', 'vendor/tesseract/worker.min.js',

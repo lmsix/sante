@@ -1,5 +1,6 @@
 import * as db from './db.js';
-import { SCHEMAS, MOMENTS, CHAMPS_URGENCE } from './schemas.js';
+import { SCHEMAS, MOMENTS, CHAMPS_URGENCE, ANALYSES } from './schemas.js';
+import { lireCompteRendu } from './labo.js';
 import { $, $$, esc, aujourdhui, ajouterJours, dateFr, joursEntre, nombre, titreCase, compresserImage, urlBlob, oublierUrl, toast, confirmer, demander } from './outils.js';
 import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi } from './sauvegarde.js';
 import { lireImage, lirePdf, extrairePropositions, extraireEntete, devinerMoments, distance } from './ocr.js';
@@ -90,6 +91,7 @@ async function rendre() {
     else if (page === 'urgence') await pageUrgence(a === 'modifier');
     else if (page === 'sauvegarde') await pageSauvegarde();
     else if (page === 'lecture') await pageLecture(a, b);
+    else if (page === 'resultats') await pageResultats(a, b);
     else if (page === 'courbe') await pageCourbe(a);
     else await pageJour();
   } catch (e) {
@@ -106,7 +108,7 @@ function majOnglets(page) {
     const t = morceaux[1];
     actif = t === 'ordonnances' || t === 'traitements' ? 'ordonnances' : t === 'examens' ? 'examens' : t === 'medecins' ? 'medecins' : 'plus';
   }
-  if (['urgence', 'sauvegarde', 'lecture', 'courbe'].includes(page)) actif = page === 'lecture' ? 'ordonnances' : page === 'courbe' ? 'examens' : 'plus';
+  if (['urgence', 'sauvegarde', 'lecture', 'courbe', 'resultats'].includes(page)) actif = page === 'lecture' ? 'ordonnances' : (page === 'courbe' || page === 'resultats') ? 'examens' : 'plus';
   $$('.onglets a').forEach(a => a.classList.toggle('actif', a.dataset.onglet === actif));
 }
 
@@ -240,7 +242,8 @@ async function pageListe(type, params) {
     items.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const types = [...new Set(d.examens.map(e => e.type).filter(Boolean))];
     let annee = '';
-    contenu = `${types.length > 1 ? `<div class="puces">${['', ...types].map(t => `<a class="puce ${t === filtreType ? 'actif' : ''}" href="#/liste/examens?type=${encodeURIComponent(t)}${params.q ? '&q=' + encodeURIComponent(params.q) : ''}">${esc(t || 'Tous')}</a>`).join('')}</div>` : ''}
+    contenu = `<label class="btn secondaire edition import-cr">${ico('lire')} Importer un compte rendu de laboratoire<input type="file" id="import-cr" accept="application/pdf,image/*" hidden></label>
+      ${types.length > 1 ? `<div class="puces">${['', ...types].map(t => `<a class="puce ${t === filtreType ? 'actif' : ''}" href="#/liste/examens?type=${encodeURIComponent(t)}${params.q ? '&q=' + encodeURIComponent(params.q) : ''}">${esc(t || 'Tous')}</a>`).join('')}</div>` : ''}
       <ul class="liste">${items.map(o => {
         const a = (o.date || '').slice(0, 4);
         const sep = a !== annee ? `<li class="annee">${esc(a)}</li>` : '';
@@ -266,7 +269,10 @@ async function pageListe(type, params) {
   const vide = !d[type].length;
   vue.innerHTML = `${entete(s.titre, { retour: ['medicaments', 'traitements', 'vaccins'].includes(type) ? '#/plus' : null, action: { href: `#/modifier/${type}/nouveau`, label: `Ajouter un ${s.singulier}` } })}
     ${!vide ? `<form class="recherche" role="search"><input type="search" name="q" placeholder="Rechercher" value="${esc(params.q || '')}" aria-label="Rechercher"></form>` : ''}
-    ${vide ? `<section class="vide-etat">${ico(s.icone, 'grand')}<h2>Rien pour l’instant</h2><a class="btn edition" href="#/modifier/${type}/nouveau">Ajouter un ${esc(s.singulier)}</a></section>` : contenu || '<p class="discret centre">Aucun résultat.</p>'}`;
+    ${vide ? `<section class="vide-etat">${ico(s.icone, 'grand')}<h2>Rien pour l’instant</h2><a class="btn edition" href="#/modifier/${type}/nouveau">Ajouter un ${esc(s.singulier)}</a>
+      ${type === 'examens' ? `<p></p><label class="btn secondaire edition">${ico('lire')} Importer un compte rendu de laboratoire<input type="file" id="import-cr" accept="application/pdf,image/*" hidden></label>` : ''}</section>` : contenu || '<p class="discret centre">Aucun résultat.</p>'}`;
+  const icr = $('#import-cr', vue);
+  if (icr) icr.onchange = () => { if (icr.files[0]) importerCompteRendu(icr.files[0]); };
 
   const f = $('.recherche', vue);
   if (f) {
@@ -288,7 +294,7 @@ async function pageListe(type, params) {
 function ligneInfo(l, v) { return v ? `<div class="info"><dt>${esc(l)}</dt><dd>${v}</dd></div>` : ''; }
 function lien(type, o) { return o ? `<a href="#/voir/${type}/${esc(o.id)}">${esc(libelle(type, o))}</a>` : ''; }
 
-async function blocDocuments(type, id, { lecture = false } = {}) {
+async function blocDocuments(type, id, { lecture = false, labo = false } = {}) {
   const docs = (await db.documentsDe(type, id)).filter(d => !d.role);
   return `<section class="groupe"><h2>Documents</h2>
     <div class="galerie">${docs.map(d => `<figure class="doc">
@@ -296,6 +302,7 @@ async function blocDocuments(type, id, { lecture = false } = {}) {
         ${d.mime === 'application/pdf' ? `<span class="pdf">PDF</span>` : `<img src="${urlBlob(d)}" alt="">`}</button>
       <figcaption>${esc(d.nom || '')}</figcaption>
       ${lecture ? `<a class="btn petit edition" href="#/lecture/${esc(id)}/${esc(d.id)}">${ico('lire')} Lire les médicaments</a>` : ''}
+      ${labo ? `<a class="btn petit edition" href="#/resultats/${esc(id)}/${esc(d.id)}">${ico('lire')} Lire les résultats</a>` : ''}
     </figure>`).join('')}
     <label class="ajout-doc edition">${ico('ajouter')}<span>Ajouter une photo ou un PDF</span>
       <input type="file" accept="image/*,application/pdf" multiple data-ajout-doc="${esc(type)}|${esc(id)}" hidden></label></div></section>`;
@@ -400,10 +407,10 @@ async function pageVoir(type, id) {
       ${ligneInfo('Conclusion', esc(o.conclusion).replace(/\n/g, '<br>'))}${ligneInfo('Notes', esc(o.notes).replace(/\n/g, '<br>'))}</dl></section>
       ${res.length ? `<section class="groupe"><h2>Résultats</h2><table class="resultats"><thead><tr><th>Analyse</th><th class="num">Résultat</th><th class="num">Référence</th><th></th></tr></thead><tbody>
         ${res.map(r => `<tr class="${horsNorme(r) ? 'hors' : ''}"><td>${esc(r.nom)}</td><td class="num"><b>${esc(r.valeur)}</b> ${esc(r.unite || '')}</td>
-          <td class="num">${esc([r.min, r.max].some(x => x !== '' && x != null) ? `${r.min ?? ''} – ${r.max ?? ''}` : '')}</td>
+          <td class="num">${esc(r.min && r.max ? `${r.min} – ${r.max}` : r.max ? `< ${r.max}` : r.min ? `> ${r.min}` : '')}</td>
           <td>${nombre(r.valeur) != null ? `<a class="mini" href="#/courbe/${encodeURIComponent(r.nom)}" aria-label="Évolution de ${esc(r.nom)}">${ico('courbe')}</a>` : ''}</td></tr>`).join('')}</tbody></table>
         <p class="discret">Les valeurs signalées sortent de l’intervalle de référence saisi. Seul ton médecin peut les interpréter.</p></section>` : ''}
-      ${await blocDocuments('examens', id)}`;
+      ${await blocDocuments('examens', id, { labo: true })}`;
   } else if (type === 'vaccins') {
     const autres = d.vaccins.filter(v => v.vaccin === o.vaccin && v.id !== id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     titre = o.vaccin;
@@ -469,7 +476,7 @@ async function pageModifier(type, id, params) {
     }
   }
   const refs = await charger('medecins', 'medicaments', 'ordonnances');
-  const nomsRes = new Set();
+  const nomsRes = new Set(ANALYSES.map(a => a[0]));
   if (type === 'examens') for (const e of await db.tous('examens')) for (const r of e.resultats || []) if (r.nom) nomsRes.add(r.nom);
 
   const retour = nouveau ? (params.ordonnanceId ? `#/voir/ordonnances/${params.ordonnanceId}` : `#/liste/${type}`) : `#/voir/${type}/${id}`;
@@ -501,6 +508,13 @@ async function pageModifier(type, id, params) {
   if (zoneRes) {
     $('#ajout-resultat', f).onclick = () => { zoneRes.insertAdjacentHTML('beforeend', ligneResultat()); zoneRes.lastElementChild.querySelector('input').focus(); };
     zoneRes.addEventListener('click', e => { const b = e.target.closest('[data-suppr-res]'); if (b) b.parentElement.remove(); });
+    // Unité habituelle remplie automatiquement quand on choisit une analyse connue
+    zoneRes.addEventListener('change', e => {
+      if (e.target.name !== 'r-nom') return;
+      const a = ANALYSES.find(x => db.normaliser(x[0]) === db.normaliser(e.target.value));
+      const u = e.target.parentElement.querySelector('[name="r-unite"]');
+      if (a && u && !u.value) u.value = a[1];
+    });
   }
   // Recherche dans la BDPM (fiche médicament)
   const cb = $('#cherche-bdpm', f);
@@ -782,6 +796,113 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
   };
 }
 
+// ---------- Lecture d'un compte rendu de laboratoire ----------
+async function importerCompteRendu(fichier) {
+  const blob = await compresserImage(fichier);
+  const ex = await db.enregistrer('examens', { date: aujourdhui(), type: 'Prise de sang', intitule: 'Bilan biologique', resultats: [] });
+  const doc = await db.enregistrer('documents', { parentType: 'examens', parentId: ex.id, role: null, nom: fichier.name, mime: fichier.type === 'application/pdf' ? 'application/pdf' : (blob.type || fichier.type), blob, ajouteLe: new Date().toISOString() });
+  aller(`#/resultats/${ex.id}/${doc.id}`);
+}
+
+function trouverContact(liste, nom) {
+  const mots = db.normaliser(nom).split(/[^a-z0-9]+/).filter(m => m.length >= 4 && !['docteur', 'laboratoire', 'biologie', 'medicale'].includes(m));
+  if (!mots.length) return null;
+  return liste.find(m => { const n = db.normaliser(m.nom); return mots.filter(x => n.includes(x)).length >= Math.min(2, mots.length); }) || null;
+}
+
+async function pageResultats(examenId, docId) {
+  const ex = await db.lire('examens', examenId);
+  const doc = await db.lire('documents', docId);
+  if (!ex || !doc) return pageJour();
+  const retour = `#/voir/examens/${examenId}`;
+  const estPdf = doc.mime === 'application/pdf';
+  vue.innerHTML = `${entete('Lecture des résultats', { retour })}
+    <div id="etat-lecture" class="carte"><p>Lecture du compte rendu… <b id="pct"></b></p><div class="jauge"><span id="barre" style="width:0%"></span></div>
+    <p class="discret">Tout se passe sur cet appareil. Un PDF numérique est lu directement ; une photo ou un scan passe par la reconnaissance de texte (plus lent, moins fiable).</p></div>`;
+  const prog = p => { const e = $('#pct'); if (e) { e.textContent = p + ' %'; $('#barre').style.width = p + '%'; } };
+  let lignes;
+  try { lignes = estPdf ? await lirePdf(doc.blob, prog) : await lireImage(doc.blob, prog); }
+  catch (e) { $('#etat-lecture').innerHTML = `<p>La lecture n’a pas pu se faire : ${esc(e.message)}</p>`; return; }
+
+  const { resultats, anteriorites, entete: ent } = lireCompteRendu(lignes);
+  const contacts = await db.tous('medecins');
+  const labo = ent.labo ? trouverContact(contacts, ent.labo) : null;
+  const presc = ent.prescripteur ? trouverContact(contacts, ent.prescripteur) : null;
+  const dateDiff = ent.date && ent.date !== ex.date;
+  const dates = Object.keys(anteriorites).sort().reverse();
+  const nomPresc = ent.prescripteur ? 'Dr ' + ent.prescripteur.toLowerCase().replace(/(^|[\s\-'])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase()) : '';
+
+  vue.innerHTML = `${entete('Vérifier les résultats', { retour })}
+    <article class="carte entete-ordo"><h2>En-tête du compte rendu</h2>
+      ${dateDiff ? `<label class="interrupteur"><input type="checkbox" id="r-date" checked><span>Date du prélèvement : ${esc(dateFr(ent.date))} (actuellement ${esc(dateFr(ex.date))})</span></label>` : ent.date ? `<p>Date du prélèvement : <b>${esc(dateFr(ent.date))}</b></p>` : ''}
+      ${ent.labo ? (labo ? `<label class="interrupteur"><input type="checkbox" id="r-labo-assoc" ${ex.realisateurId === labo.id ? 'disabled' : 'checked'}><span>Laboratoire : <b>${esc(labo.nom)}</b> (déjà dans ta liste)</span></label>`
+        : `<label class="interrupteur"><input type="checkbox" id="r-labo-creer" checked><span>Créer le laboratoire <b>${esc(ent.labo)}</b> et l’indiquer comme « Réalisé par »</span></label>`) : ''}
+      ${ent.prescripteur ? (presc ? `<label class="interrupteur"><input type="checkbox" id="r-presc-assoc" ${ex.prescripteurId === presc.id ? 'disabled' : 'checked'}><span>Prescrit par : <b>${esc(presc.nom)}</b> (déjà dans ta liste)</span></label>`
+        : `<label class="interrupteur"><input type="checkbox" id="r-presc-creer"><span>Créer le médecin prescripteur <b>${esc(nomPresc)}</b></span></label>`) : ''}
+    </article>
+    <section class="groupe"><h2>Résultats lus (${resultats.length})</h2>
+      <p class="discret">Compare avec le compte rendu. Les mêmes résultats exprimés dans une seconde unité sont décochés par défaut.</p>
+      ${resultats.length ? `<div class="scroll"><table class="resultats lecture-res"><thead><tr><th></th><th>Analyse</th><th class="num">Valeur</th><th>Unité</th><th class="num">Réf. min</th><th class="num">Réf. max</th></tr></thead><tbody>
+        ${resultats.map((r, i) => `<tr data-i="${i}" class="${r.secondaire ? 'second' : ''}"><td><input type="checkbox" name="garder" ${r.secondaire ? '' : 'checked'} aria-label="Garder"></td>
+          <td><input name="nom" value="${esc(r.nom)}"></td><td><input name="valeur" class="num" value="${esc(r.valeur)}"></td><td><input name="unite" value="${esc(r.unite)}"></td>
+          <td><input name="min" class="num" value="${esc(r.min)}"></td><td><input name="max" class="num" value="${esc(r.max)}"></td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="carte">Aucun résultat reconnu. Si c’est une photo ou un scan, la reconnaissance a pu échouer : saisis les valeurs à la main (crayon sur la fiche de l’examen).</p>'}
+    </section>
+    ${dates.length ? `<section class="carte"><h2>Antériorités</h2><p class="discret">Le compte rendu rappelle tes résultats précédents. Les ajouter permet de tracer l’évolution dès maintenant (ils ne remplacent pas un résultat déjà saisi à cette date).</p>
+      ${dates.map(d => `<label class="interrupteur"><input type="checkbox" name="ant" value="${esc(d)}" checked><span>Ajouter les ${anteriorites[d].length} résultats du ${esc(dateFr(d))}</span></label>`).join('')}</section>` : ''}
+    <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(lignes.join('\n'))}</pre></details>
+    <div class="actions collantes"><button class="btn" id="enregistrer-res">Enregistrer</button></div>`;
+
+  const fusionner = (existants, nouveaux) => {
+    const res = (existants || []).slice();
+    for (const n of nouveaux) {
+      const i = res.findIndex(r => db.normaliser(r.nom) === db.normaliser(n.nom));
+      if (i >= 0) res[i] = n; else res.push(n);
+    }
+    return res;
+  };
+
+  $('#enregistrer-res').onclick = async () => {
+    if ($('#r-date') && $('#r-date').checked) ex.date = ent.date;
+    else if (!dateDiff && ent.date) ex.date = ent.date;
+    if ($('#r-labo-creer') && $('#r-labo-creer').checked) {
+      const l = await db.enregistrer('medecins', { nom: ent.labo, type: 'Laboratoire', adresse: ent.adresse, telephone: ent.telephone });
+      ex.realisateurId = l.id;
+    } else if ($('#r-labo-assoc') && $('#r-labo-assoc').checked) ex.realisateurId = labo.id;
+    if ($('#r-presc-creer') && $('#r-presc-creer').checked) {
+      const m = await db.enregistrer('medecins', { nom: nomPresc, type: 'Médecin' });
+      ex.prescripteurId = m.id;
+    } else if ($('#r-presc-assoc') && $('#r-presc-assoc').checked) ex.prescripteurId = presc.id;
+    const choisis = $$('.lecture-res tbody tr').filter(tr => tr.querySelector('[name="garder"]').checked).map(tr => {
+      const v = k => tr.querySelector(`[name="${k}"]`).value.trim();
+      return { nom: v('nom'), valeur: v('valeur'), unite: v('unite'), min: v('min'), max: v('max') };
+    }).filter(r => r.nom && r.valeur);
+    ex.resultats = fusionner(ex.resultats, choisis);
+    if (ent.labo && (!ex.intitule || ex.intitule === 'Bilan biologique') && choisis.length) ex.intitule = 'Bilan biologique';
+    await db.enregistrer('examens', ex);
+    // Antériorités : complètent un examen existant à cette date, ou en créent un
+    let nAnt = 0;
+    const tousEx = await db.tous('examens');
+    for (const c of $$('[name="ant"]:checked')) {
+      const d = c.value;
+      const nomsChoisis = new Set(choisis.map(r => db.normaliser(r.nom)));
+      const valeurs = anteriorites[d].filter(a => nomsChoisis.has(db.normaliser(a.nom))).map(a => ({ nom: a.nom, valeur: a.valeur, unite: a.unite, min: a.min, max: a.max }));
+      if (!valeurs.length) continue;
+      let cible = tousEx.find(e => e.date === d && e.id !== ex.id && (e.type === ex.type || e.realisateurId === ex.realisateurId));
+      if (cible) {
+        const noms = new Set((cible.resultats || []).map(r => db.normaliser(r.nom)));
+        cible.resultats = (cible.resultats || []).concat(valeurs.filter(v => !noms.has(db.normaliser(v.nom))));
+      } else {
+        cible = { date: d, type: ex.type, intitule: ex.intitule || 'Bilan biologique', realisateurId: ex.realisateurId || '', prescripteurId: '', resultats: valeurs, notes: `Résultats repris des antériorités du compte rendu du ${dateFr(ex.date)}.` };
+      }
+      await db.enregistrer('examens', cible);
+      nAnt += valeurs.length;
+    }
+    toast(`${choisis.length} résultat${choisis.length > 1 ? 's' : ''} enregistré${choisis.length > 1 ? 's' : ''}${nAnt ? ` + ${nAnt} antériorités` : ''}`);
+    aller(`#/voir/examens/${ex.id}`);
+  };
+}
+
 // ---------- Courbe d'un résultat ----------
 async function pageCourbe(nom) {
   const cle = db.normaliser(nom);
@@ -796,7 +917,7 @@ async function pageCourbe(nom) {
   }
   points.sort((a, b) => a.date.localeCompare(b.date));
   vue.innerHTML = `${entete(nom, { retour: '#/liste/examens' })}
-    <section class="carte"><p class="sur">${points.length} mesure${points.length > 1 ? 's' : ''}${unite ? ' en ' + esc(unite) : ''}${min != null || max != null ? ` · référence ${esc(min ?? '')} – ${esc(max ?? '')}` : ''}</p>
+    <section class="carte"><p class="sur">${points.length} mesure${points.length > 1 ? 's' : ''}${unite ? ' en ' + esc(unite) : ''}${min != null && max != null ? ` · référence ${esc(min)} – ${esc(max)}` : max != null ? ` · référence < ${esc(max)}` : min != null ? ` · référence > ${esc(min)}` : ''}</p>
     <div class="fig"><svg id="graph" role="img" aria-label="Évolution de ${esc(nom)}"></svg></div></section>
     <ul class="liste">${points.slice().reverse().map(p => `<li><a class="item ${p.hors ? 'hors' : ''}" href="#/voir/examens/${esc(p.id)}"><span class="texte"><strong>${esc(String(p.v).replace('.', ','))} ${esc(unite)}</strong><small>${esc(dateFr(p.date))}</small></span>${p.hors ? '<span class="etiquette alerte-etq">hors réf.</span>' : ''}</a></li>`).join('')}</ul>`;
   const svg = $('#graph');
@@ -815,7 +936,7 @@ async function pageCourbe(nom) {
     const dates = W > 520 ? points : [points[0], points[points.length - 1]];
     svg.innerHTML = `${bande}${graduations}<path d="${chemin}" class="trace"/>
       ${points.map(p => `<circle cx="${x(new Date(p.date).getTime())}" cy="${y(p.v)}" r="5" class="${p.hors ? 'pt hors' : 'pt'}"/>`).join('')}
-      ${[...new Set(dates)].map(p => `<text x="${x(new Date(p.date).getTime())}" y="${H - 8}" text-anchor="middle" class="axe">${esc(new Date(p.date + 'T12:00').toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }))}</text>`).join('')}`;
+      ${[...new Set(dates)].map((p, i, t) => `<text x="${x(new Date(p.date).getTime())}" y="${H - 8}" text-anchor="${t.length > 1 && i === 0 ? 'start' : t.length > 1 && i === t.length - 1 ? 'end' : 'middle'}" class="axe">${esc(new Date(p.date + 'T12:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }))}</text>`).join('')}`;
   };
   const obs = new ResizeObserver(dessiner); obs.observe(svg);
 }

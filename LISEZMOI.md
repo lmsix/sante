@@ -17,6 +17,14 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - Chaque médicament est rapproché de la base publique (nom, dosage, molécule). Les lignes incertaines ou absentes de la base (dispositifs médicaux, mots mal lus) arrivent **décochées**.
 - La date de fin est calculée à partir de « pendant N jours/semaines/mois ».
 
+## Comptes rendus de laboratoire (version 4)
+
+- Examens › « Importer un compte rendu de laboratoire » (ou « Lire les résultats » sous un PDF déjà joint à un examen).
+- Un PDF numérique est lu directement (sans reconnaissance d'image) : analyse, valeur, unité, valeurs de référence.
+- En-tête : date du prélèvement, laboratoire (créé ou associé comme « Réalisé par »), médecin prescripteur.
+- Les « antériorités » du compte rendu peuvent être ajoutées comme examens aux dates correspondantes, pour tracer les courbes tout de suite.
+- Saisie manuelle : liste des analyses courantes proposée, unité remplie automatiquement. Les valeurs de référence ne sont jamais inventées : elles viennent du compte rendu.
+
 ## 1. Mettre l'app en ligne (GitHub Pages, gratuit)
 
 GitHub Pages est gratuit pour un dépôt **public**. Seul le code de l'app y est publié, jamais tes données.
