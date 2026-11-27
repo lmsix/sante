@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { lireImage, lirePdf, extrairePropositions, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '7';
+export const VERSION_APP = '9';
 const DATE_VERSION = '27/11/2026';
 
 const vue = $('#vue');
@@ -332,7 +332,8 @@ async function pageListe(type, params) {
     items.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const nbT = {};
     for (const t of await db.tous('traitements')) nbT[t.ordonnanceId] = (nbT[t.ordonnanceId] || 0) + 1;
-    contenu = `<ul class="liste">${items.map(o => `<li><a class="item" href="#/voir/ordonnances/${esc(o.id)}">
+    contenu = `<label class="btn edition import-cr">${ico('lire')} Importer une ordonnance (scan, PDF ou photo)<input type="file" id="import-ordo" accept="application/pdf,image/*" hidden></label>
+      <ul class="liste">${items.map(o => `<li><a class="item" href="#/voir/ordonnances/${esc(o.id)}">
       <span class="date-bloc"><b>${esc(new Date(o.date + 'T12:00').getDate())}</b>${esc(new Date(o.date + 'T12:00').toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }))}</span>
       <span class="texte"><strong>${esc(docs[o.medecinId]?.nom || 'Médecin non précisé')}</strong><small>${esc([o.objet, nbT[o.id] ? `${nbT[o.id]} médicament${nbT[o.id] > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · '))}</small></span></a></li>`).join('')}</ul>`;
   } else if (type === 'traitements') {
@@ -376,9 +377,12 @@ async function pageListe(type, params) {
   vue.innerHTML = `${entete(s.titre, { retour: ['medicaments', 'traitements', 'vaccins', 'centres', 'rendezvous'].includes(type) ? '#/plus' : null, action: { href: `#/modifier/${type}/nouveau`, label: `Ajouter un ${s.singulier}` } })}
     ${!vide ? `<form class="recherche" role="search"><input type="search" name="q" placeholder="Rechercher" value="${esc(params.q || '')}" aria-label="Rechercher"></form>` : ''}
     ${vide ? `<section class="vide-etat">${ico(s.icone, 'grand')}<h2>Rien pour l’instant</h2><a class="btn edition" href="#/modifier/${type}/nouveau">Ajouter un ${esc(s.singulier)}</a>
-      ${type === 'examens' ? `<p></p><label class="btn secondaire edition">${ico('lire')} Importer un compte rendu de laboratoire<input type="file" id="import-cr" accept="application/pdf,image/*" hidden></label>` : ''}</section>` : contenu || '<p class="discret centre">Aucun résultat.</p>'}`;
+      ${type === 'examens' ? `<p></p><label class="btn secondaire edition">${ico('lire')} Importer un compte rendu de laboratoire<input type="file" id="import-cr" accept="application/pdf,image/*" hidden></label>` : ''}
+      ${type === 'ordonnances' ? `<p></p><label class="btn secondaire edition">${ico('lire')} Importer une ordonnance (scan, PDF ou photo)<input type="file" id="import-ordo" accept="application/pdf,image/*" hidden></label>` : ''}</section>` : contenu || '<p class="discret centre">Aucun résultat.</p>'}`;
   const icr = $('#import-cr', vue);
   if (icr) icr.onchange = () => { if (icr.files[0]) importerCompteRendu(icr.files[0]); };
+  const iord = $('#import-ordo', vue);
+  if (iord) iord.onchange = () => { if (iord.files[0]) importerOrdonnance(iord.files[0]); };
 
   const f = $('.recherche', vue);
   if (f) {
@@ -621,6 +625,7 @@ async function pageModifier(type, id, params) {
   vue.innerHTML = `${entete(nouveau ? `Nouveau ${s.singulier}` : `Modifier`, { retour })}
     <form class="formulaire" novalidate>
       ${type === 'medicaments' ? `<div class="champ"><span>Rechercher dans la base des médicaments</span><input id="cherche-bdpm" type="search" placeholder="Nom ou molécule (3 lettres minimum)" autocomplete="off"><ul class="suggestions" id="suggestions"></ul></div>` : ''}
+      ${type === 'ordonnances' && nouveau ? `<label class="champ"><span>Scan, PDF ou photo de l’ordonnance</span><input type="file" id="scan-ordo" accept="application/pdf,image/*"><small class="aide">Si tu joins le scan, l’app lit ensuite le médecin, la date et les médicaments.</small></label>` : ''}
       ${s.champs.map(c => champHtml(c, o[c.k], refs)).join('')}
       <datalist id="noms-resultats">${[...nomsRes].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <div class="actions collantes">
@@ -700,6 +705,8 @@ async function pageModifier(type, id, params) {
       else { obj.moments = (obj.moments || []).filter(x => x !== 'besoin'); if (!obj.moments.length) obj.moments = ['matin']; }
     }
     const enr = await db.enregistrer(type, obj);
+    const scan = $('#scan-ordo', f);
+    if (scan && scan.files[0]) { toast('Enregistré, lecture du scan…'); return importerOrdonnance(scan.files[0], enr); }
     toast('Enregistré');
     aller(type === 'traitements' && params.ordonnanceId ? `#/voir/ordonnances/${params.ordonnanceId}` : `#/voir/${type}/${enr.id}`);
   });
@@ -945,6 +952,13 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
 }
 
 // ---------- Lecture d'un compte rendu de laboratoire ----------
+async function importerOrdonnance(fichier, ord = null) {
+  const blob = await compresserImage(fichier);
+  const o = ord || await db.enregistrer('ordonnances', { date: aujourdhui() });
+  const doc = await db.enregistrer('documents', { parentType: 'ordonnances', parentId: o.id, role: null, nom: fichier.name, mime: fichier.type === 'application/pdf' ? 'application/pdf' : (blob.type || fichier.type), blob, ajouteLe: new Date().toISOString() });
+  aller(`#/lecture/${o.id}/${doc.id}`);
+}
+
 async function importerCompteRendu(fichier) {
   const blob = await compresserImage(fichier);
   const ex = await db.enregistrer('examens', { date: aujourdhui(), type: 'Prise de sang', intitule: 'Bilan biologique', resultats: [] });
@@ -1314,4 +1328,14 @@ async function migrerFrequences() {
 }
 migrerCentres().then(migrerFrequences).catch(console.error).finally(rendre);
 db.demanderPersistance();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // Vérifie une nouvelle version à chaque ouverture ; quand elle est installée, la page se recharge une fois toute seule.
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  let dejaRecharge = false;
+  const avaitUnControleur = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!avaitUnControleur || dejaRecharge) return;
+    dejaRecharge = true;
+    location.reload();
+  });
+}

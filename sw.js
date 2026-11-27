@@ -1,5 +1,5 @@
 // Service worker : l'app fonctionne hors ligne. Il ne met en cache que le code de l'app, jamais tes données.
-const VERSION = 'dossier-sante-v7';
+const VERSION = 'dossier-sante-v9';
 const COQUILLE = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/labo.js', 'js/db.js', 'js/outils.js', 'js/schemas.js', 'js/sauvegarde.js', 'js/ocr.js',
@@ -12,7 +12,8 @@ const COQUILLE = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(COQUILLE)).then(() => self.skipWaiting()));
+  // cache: 'reload' : on prend les fichiers sur le serveur, jamais dans le cache HTTP du navigateur (sinon une ancienne version peut revenir)
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(COQUILLE.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -38,7 +39,9 @@ self.addEventListener('fetch', e => {
   // Code de l'app : réseau d'abord (pour recevoir les mises à jour), cache si hors ligne
   // Si le site ne répond plus (hors ligne, ou fichiers retirés du serveur : erreur 404), on sert la copie locale.
   const copieLocale = () => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'));
-  e.respondWith(fetch(e.request).then(rep => {
+  // cache: 'no-cache' : le navigateur revérifie auprès du serveur, pour que les mises à jour arrivent tout de suite
+  const frais = e.request.mode === 'navigate' ? new Request(e.request.url, { cache: 'no-cache' }) : new Request(e.request, { cache: 'no-cache' });
+  e.respondWith(fetch(frais).then(rep => {
     if (rep.ok) { const copie = rep.clone(); caches.open(VERSION).then(c => c.put(e.request, copie)); return rep; }
     return copieLocale().then(r => r || rep);
   }).catch(copieLocale));
