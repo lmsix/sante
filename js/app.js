@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '13';
+export const VERSION_APP = '14';
 const DATE_VERSION = '27/11/2026';
 
 const vue = $('#vue');
@@ -906,7 +906,8 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
       <div class="puces">${MOMENTS.map(m => `<label class="puce-case"><input type="checkbox" name="moments" value="${m.v}" ${devinerMoments(p.posologie).includes(m.v) ? 'checked' : ''}><span>${m.l}</span></label>`).join('')}</div>
       ${p.duree ? `<p class="discret">Fin calculée : ${esc(dateFr(ajouterDuree(ord.date, p.duree)))} (${p.duree.n} ${p.duree.unite}${p.duree.n > 1 && p.duree.unite !== 'mois' ? 's' : ''})</p>` : ''}
     </article>`; }).join('')}</div>
-    <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texteBrut || lignes.join('\n'))}</pre></details>
+    <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texteBrut || lignes.join('\n'))}</pre>
+      ${lignes.entete && lignes.entete.length ? `<h3>Haut de la page (lecture fine)</h3><pre class="texte-lu">${esc(lignes.entete.join('\n'))}</pre>` : ''}</details>
     <div class="actions collantes">${ord.brouillon ? '<a class="btn danger secondaire" href="#/liste/ordonnances">Annuler l’import</a>' : ''}<a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(ordonnanceId)}&debut=${esc(ord.date)}">Ajouter à la main</a>
     ${true ? `<button class="btn" id="valider">${props.length ? 'Enregistrer' : 'Enregistrer l’en-tête'}</button>` : ''}</div></section>`;
 

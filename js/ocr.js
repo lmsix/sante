@@ -280,12 +280,14 @@ export function extraireEntete(lignesBrutes, complet = null) {
   const RE_CP = /\b(\d{5})[ \t]+([A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\-]{2,}(?:[ \t]+(?:CEDEX|[A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\-]{3,}))?)/;
   let rue = null, cp = null;
   // « TS015 » lu à la place de « 75015 » : on corrige les lettres prises pour des chiffres dans les codes postaux
-  const corrigerCP = t => t.replace(/\b[0-9OISTBZ]{5}\b/g, m => (m.match(/\d/g) || []).length >= 3 ? m.replace(/O/g, '0').replace(/I/g, '1').replace(/S/g, '5').replace(/T/g, '7').replace(/B/g, '8').replace(/Z/g, '2') : m);
-  for (const src of [texte, corrigerCP(texteComplet)]) {
+  const CORR = { O: '0', o: '0', D: '0', Q: '0', I: '1', l: '1', i: '1', '|': '1', S: '5', s: '5', T: '7', B: '8', Z: '2', z: '2', G: '6', A: '4', g: '9' };
+  const corrigerCP = t => t.replace(/(^|[^\wÀ-ÿ])([0-9ODQIlis|SsTBZzGAg]{5})(?=[^\wÀ-ÿ]|$)/g, (m, avant, c) => (c.match(/\d/g) || []).length >= 2 ? avant + c.replace(/[^0-9]/g, x => CORR[x] || x) : m);
+  for (const src of [texte, texteComplet]) {
     const m = src.match(RE_RUE);
     if (!m) continue;
     rue = rue || m[0].trim();
-    const apres = src.slice(m.index + m[0].length, m.index + m[0].length + 160);
+    // le code postal suit la rue : sur la même ligne ou l'une des deux suivantes
+    const apres = corrigerCP(src.slice(m.index + m[0].length).split('\n').slice(0, 3).join('\n'));
     const c = apres.match(RE_CP);
     if (c) { cp = `${c[1]} ${c[2]}`; break; }
   }
