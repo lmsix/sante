@@ -44,7 +44,7 @@ export async function creerSauvegarde(motDePasse) {
 }
 
 // Publication PC → iPhone : tout sauf les prises cochées et la base des médicaments ; seule la fiche urgence parmi les réglages
-const A_PUBLIER = ['medecins', 'medicaments', 'ordonnances', 'traitements', 'examens', 'vaccins', 'documents'];
+const A_PUBLIER = ['medecins', 'centres', 'medicaments', 'ordonnances', 'traitements', 'examens', 'rendezvous', 'vaccins', 'documents'];
 export async function creerPublication(motDePasse) {
   const contenu = await rassembler('mon-dossier-sante-publication', A_PUBLIER);
   contenu.urgence = await reglage('urgence', {});

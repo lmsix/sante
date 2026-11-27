@@ -17,6 +17,28 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - Chaque médicament est rapproché de la base publique (nom, dosage, molécule). Les lignes incertaines ou absentes de la base (dispositifs médicaux, mots mal lus) arrivent **décochées**.
 - La date de fin est calculée à partir de « pendant N jours/semaines/mois ».
 
+## Accueil (version 6)
+
+- **Accueil** : lien vers « Mes médicaments », prochains rendez-vous, prochains examens (examens datés dans le futur), état du dossier (traitements, ordonnances, examens, vaccins, médecins, centres) et points à surveiller (fins de traitement à renouveler, rappels de vaccins, ordonnances qui expirent, sauvegarde).
+- **Mes médicaments** : chaque traitement en cours avec photos, molécule, posologie, fréquence, moment de la journée, ordonnance et médecin, prochaine prise.
+- **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
+- **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
+
+## Fréquence des traitements (version 6)
+
+- Chaque traitement a une **fréquence** : tous les jours, une fois par semaine, une fois par mois, ou si besoin, avec un intervalle (« tous les 2 mois »).
+- Hebdomadaire : la prise revient le même jour de la semaine que le début. Mensuel : le même jour du mois que le début (le dernier jour du mois si le mois est plus court).
+- Sans moment indiqué, la prise est placée **le matin** (2 fois par jour : matin et soir ; 3 fois : matin, midi et soir).
+- L'écran Aujourd'hui n'affiche une prise hebdomadaire ou mensuelle que le jour où elle tombe ; la fiche du traitement indique la prochaine date.
+- Les traitements déjà saisis reçoivent leur fréquence automatiquement d'après leur posologie, à la première ouverture.
+
+## Médecins et centres d'examen (version 6)
+
+- **Médecins** : les professionnels (médecins, pharmaciens, infirmiers, kinés, dentistes…).
+- **Centres d'examen** (menu Plus) : laboratoires d'analyses, centres d'imagerie, hôpitaux et cliniques, centres de vaccination, pharmacies.
+- Un examen a un champ **Centre** (où il a été fait) et, à part, le **médecin** qui l'a réalisé s'il y en a un (radiologue, chirurgien…).
+- À la première ouverture de la version 6, les laboratoires, établissements et pharmacies déjà rangés dans les médecins sont déplacés automatiquement dans les centres, sans perdre les liens avec les examens.
+
 ## Comptes rendus de laboratoire (version 4)
 
 - Examens › « Importer un compte rendu de laboratoire » (ou « Lire les résultats » sous un PDF déjà joint à un examen).
@@ -60,7 +82,7 @@ Variante : n'importe quel serveur web en **HTTPS** convient (par exemple le doss
 
 ## 5. Mettre à jour l'app
 
-Remplace les fichiers sur GitHub et augmente la valeur `VERSION` dans `sw.js` (par exemple `dossier-sante-v2`). L'app récupère la nouvelle version à l'ouverture suivante (connexion requise). Tes données ne sont pas touchées.
+Remplace les fichiers sur GitHub. Le numéro de version est affiché dans Plus (en bas) et dans Publication et réglages ; il correspond à `VERSION_APP` dans `js/app.js` et à `VERSION` dans `sw.js` (`dossier-sante-v7`), à augmenter ensemble. L'app récupère la nouvelle version à l'ouverture suivante (connexion requise). Tes données ne sont pas touchées.
 
 ## Structure
 

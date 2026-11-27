@@ -222,3 +222,30 @@ body.consultation .edition{display:none!important}
 .lecture-res td:nth-child(2) input{min-width:12em}
 .lecture-res input[type=checkbox]{width:22px;height:22px;min-height:0;min-width:0;accent-color:var(--action)}
 .lecture-res tr.second{opacity:.75}
+/* Accueil */
+.carte-lien{display:flex;align-items:center;gap:14px;background:var(--action);color:var(--action-txt);border-radius:var(--r);padding:16px;margin:0 0 22px;text-decoration:none}
+.carte-lien .vignette{background:color-mix(in srgb,var(--action-txt) 18%,transparent);color:var(--action-txt)}
+.carte-lien .texte small{color:color-mix(in srgb,var(--action-txt) 80%,transparent)}
+.carte-lien .texte strong{font-size:19px}
+.chevron{font-size:28px;line-height:1;opacity:.8}
+.titre-groupe{display:flex;align-items:baseline;justify-content:space-between;margin:0 4px 8px}
+.titre-groupe h2{font-size:13px;font-weight:700;color:var(--doux);margin:0}
+.titre-groupe a{font-size:14px;font-weight:600;text-decoration:none}
+.lien-suite{display:block;padding:8px 4px;font-size:14px}
+.tuiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tuile{display:flex;flex-direction:column;background:var(--surface);border-radius:var(--r);padding:14px;text-decoration:none;color:var(--encre);min-height:96px}
+.tuile b{font-size:28px;line-height:1.1}
+.tuile span{font-weight:600;font-size:15px}
+.tuile small{color:var(--doux);font-size:13px;margin-top:2px}
+.tuile.alerte small{color:var(--alerte);font-weight:600}
+/* Mes médicaments */
+.carte.med{display:flex;gap:14px;align-items:flex-start}
+.med-photos{display:flex;flex-direction:column;gap:6px;flex:none}
+.med-photos img{width:72px;height:72px;object-fit:cover;border-radius:12px;background:var(--surface2)}
+.vignette.grande{width:72px;height:72px}
+.med-texte{flex:1}
+.med-texte h3{font-size:18px;margin:0 0 2px}
+.med-texte h3 a{color:inherit;text-decoration:none}
+.med-texte h3 small{font-weight:400;color:var(--doux);font-size:14px}
+.med-texte .poso{margin:6px 0 4px;font-weight:600}
+.med-texte .meta{color:var(--doux);font-size:14px;margin:0 0 2px}

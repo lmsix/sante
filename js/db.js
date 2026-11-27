@@ -1,7 +1,7 @@
 // Stockage local IndexedDB — aucune donnée ne quitte l'appareil.
 const NOM_BASE = 'mon-dossier-sante';
-const VERSION = 1;
-export const MAGASINS = ['medecins', 'medicaments', 'ordonnances', 'traitements', 'examens', 'vaccins', 'documents', 'prises', 'reglages', 'bdpm'];
+const VERSION = 3;
+export const MAGASINS = ['medecins', 'centres', 'medicaments', 'ordonnances', 'traitements', 'examens', 'rendezvous', 'vaccins', 'documents', 'prises', 'reglages', 'bdpm'];
 
 let promesseBase = null;
 

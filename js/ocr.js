@@ -155,15 +155,38 @@ function lireDuree(t) {
   return { n: parseInt(m[1], 10), unite: m[2].startsWith('s') ? 'semaine' : m[2].startsWith('m') ? 'mois' : 'jour' };
 }
 
+const sansAccents = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Fréquence de la prise : 'jour' (tous les jours), 'semaine', 'mois', 'besoin'
+export function devinerFrequence(t) {
+  const s = sansAccents(t);
+  if (/si besoin|si douleur|en cas de/.test(s)) return 'besoin';
+  if (/par mois|\/\s?mois|tou(?:te)?s les (?:\d+ )?mois|mensuel|chaque mois/.test(s)) return 'mois';
+  if (/par semaine|\/\s?semaine|tou(?:te)?s les (?:\d+ )?semaines|hebdomadaire|chaque semaine/.test(s)) return 'semaine';
+  return 'jour';
+}
+
+// Intervalle : « tous les 2 mois » → 2
+export function devinerIntervalle(t) {
+  const m = sansAccents(t).match(/tou(?:te)?s les (\d+) (?:mois|semaines)/);
+  return m ? Math.max(1, parseInt(m[1], 10)) : 1;
+}
+
+// Moments de prise. Sans moment écrit : 1 fois → matin, 2 fois → matin et soir, 3 fois → matin, midi et soir.
 export function devinerMoments(t) {
-  const s = (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const s = sansAccents(t);
   const res = [];
   if (/matin/.test(s)) res.push('matin');
   if (/midi/.test(s)) res.push('midi');
   if (/soir/.test(s)) res.push('soir');
   if (/coucher/.test(s)) res.push('coucher');
-  if (/si besoin|si douleur/.test(s)) res.push('besoin');
-  return res;
+  if (res.length) return res;
+  if (devinerFrequence(t) === 'besoin') return ['besoin'];
+  const n = s.match(/\b(\d|une|un|deux|trois)\s*fois\b/);
+  const nb = n ? ({ un: 1, une: 1, deux: 2, trois: 3 }[n[1]] || parseInt(n[1], 10)) : 1;
+  if (devinerFrequence(t) !== 'jour' || nb <= 1) return ['matin'];
+  if (nb === 2) return ['matin', 'soir'];
+  return ['matin', 'midi', 'soir'];
 }
 
 // Distance d'édition (pour retrouver « SUKGILINE » → « SURGILINE »)
