@@ -34,12 +34,16 @@ export async function lireImage(image, progression) {
     });
   }
   const { data } = await travailleur.recognize(image, {}, { text: true, blocks: true });
-  const lignes = [];
+  const lignes = [], brutes = [];
   for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
     const mots = (l.words || []).filter(w => w.confidence >= SEUIL_CONFIANCE).map(w => w.text);
     if (mots.length) lignes.push(mots.join(' '));
+    brutes.push((l.words || []).map(w => w.text).join(' '));
   }
-  return lignes.length ? lignes : (data.text || '').split(/\r?\n/);
+  const res = lignes.length ? lignes : (data.text || '').split(/\r?\n/);
+  // texte complet, mots peu sûrs compris : utile pour le téléphone ou la date, souvent sous un tampon
+  res.brutes = brutes.length ? brutes : res;
+  return res;
 }
 
 let promessePdf = null;
@@ -54,7 +58,7 @@ async function chargerPdf() {
 }
 
 // PDF : texte intégré si présent, sinon rendu de chaque page (3 max) puis lecture
-export async function lirePdf(blob, progression) {
+export async function lirePdf(blob, progression, hauteur = 2600) {
   const pdfjs = await chargerPdf();
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
   const nbPages = Math.min(doc.numPages, 6);
@@ -67,17 +71,21 @@ export async function lirePdf(blob, progression) {
   }
   lignes = lignes.filter(Boolean);
   if (lignes.join('').length > 80) return lignes;
-  // 2. PDF scanné : rendu en image (environ 2000 px de haut) puis lecture
+  // 2. PDF scanné : rendu en image (environ 2600 px de haut, assez fin pour les petits chiffres) puis lecture
   lignes = [];
+  const brutes = [];
   for (let lIndex = 1; lIndex <= nbPages; lIndex++) {
     const page = await doc.getPage(lIndex);
     const v0 = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: Math.min(4, 2000 / v0.height) });
+    const viewport = page.getViewport({ scale: Math.min(5, hauteur / v0.height) });
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
     await page.render({ canvas, viewport }).promise;
-    lignes.push(...await lireImage(canvas, p => progression && progression(Math.round(((lIndex - 1) * 100 + p) / nbPages))));
+    const lues = await lireImage(canvas, p => progression && progression(Math.round(((lIndex - 1) * 100 + p) / nbPages)));
+    lignes.push(...lues);
+    brutes.push(...(lues.brutes || lues));
   }
+  lignes.brutes = brutes;
   return lignes;
 }
 
@@ -117,36 +125,63 @@ function decouper(l) {
   const mots = nom.split(' ');
   let fin = mots.length;
   for (let lIndex = 1; lIndex < mots.length; lIndex++) {
-    if (!(MAJ.test(mots[lIndex]) || /^\d/.test(mots[lIndex]) || UNITE.test(mots[lIndex]))) { fin = lIndex; break; }
+    if (!(MAJ.test(mots[lIndex]) || /^\d/.test(mots[lIndex]) || UNITE.test(mots[lIndex]) || ABREV_NOM.test(mots[lIndex]))) { fin = lIndex; break; }
   }
   if (fin < mots.length) { poso = (mots.slice(fin).join(' ') + ' ' + poso).trim(); nom = mots.slice(0, fin).join(' '); }
   return { nom, dci, posologie: poso };
 }
 
+const RE_NUMERO = /^\(?\s*\d{1,2}\s*[).°-]\s+/;
+const RE_POSO_REELLE = /prendre|comprim|g[ée]lule|sachet|ampoule|matin|midi|soir|par jour|semaine|mois|fois|injection|injecter|appliquer|unit[ée]s?|goutte|coucher|repas|besoin|douleur|inhal|pulv|instiller|utiliser/i;
+const ABREV_NOM = /^(cp|cpr|g[ée]l|gel|sol|inj|buv|susp|pdre|amp|lp|ser|stylo|fl|sach|caps|orodisp|efferv|pell|s[ée]c|gastro-r[ée]s|\/|\(|\))$/i;
+
+// Ligne qui prolonge le nom d'un médicament coupé en deux (« ARGININE BIOGARAN) », « (FLECAINE LP) »)
+function suiteDeNom(l) {
+  const mots = l.replace(/[()]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  return mots.length > 0 && mots.length <= 6 && mots.every(m => MAJ.test(m) || /^\d/.test(m) || UNITE.test(m) || ABREV_NOM.test(m));
+}
+
 export function extrairePropositions(lignesBrutes) {
-  const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/)).map(nettoyer).filter(l => l.length > 2);
-  const res = [];
+  const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/))
+    .map(l => nettoyer(l.replace(RE_NUMERO, ''))).filter(l => l.length > 2);
+  const blocs = [];
   let courant = null;
   for (const l of lignes) {
-    if (debutMedicament(l)) {
-      const d = decouper(l);
-      courant = { ligne: l, nom: d.nom, dci: d.dci, posologie: d.posologie };
-      res.push(courant);
-    } else if (courant && /^(\d|[a-zà-ÿ]|IOUI|\dUI)/.test(l) && courant.posologie.length < 220) {
-      // ligne de posologie qui suit le médicament
-      if (/[a-zà-ÿ]{3,}/.test(l)) courant.posologie = (courant.posologie + ' ' + l).trim();
+    const parenOuverte = courant && (courant.brut.match(/\(/g) || []).length > (courant.brut.match(/\)/g) || []).length;
+    const parenOrpheline = /\)\s*$/.test(l) && !/\(/.test(l); // « BISOPROLOL CRISTERS) » : la parenthèse ouvrante a été perdue
+    if (courant && !courant.posoLignes.length && (parenOuverte || parenOrpheline || /^\(/.test(l)) && suiteDeNom(l)) {
+      courant.brut += ' ' + (parenOrpheline && !parenOuverte ? '(' + l : l); // nom coupé sur deux lignes
+    } else if (debutMedicament(l)) {
+      courant = { brut: l, posoLignes: [] };
+      blocs.push(courant);
+    } else if (courant && /[a-zà-ÿ]{3,}/.test(l) && RE_POSO_REELLE.test(l) && courant.posoLignes.join(' ').length < 220) {
+      courant.posoLignes.push(l);            // ligne de posologie (« Prendre 1 comprimé le matin… »)
     } else {
       courant = null;
     }
   }
-  for (const p of res) {
-    // retire les débris de fin de ligne (tampons lus en travers : « ; 1 », « MANTANT AMF »…)
-    const t = p.posologie.replace(/\s+/g, ' ').replace(/^[^\wÀ-ÿ]+/, '').trim().split(' ');
+  const res = [];
+  for (const b of blocs) {
+    const d = decouper(b.brut);
+    let poso = [d.posologie, ...b.posoLignes].filter(Boolean).join(' ');
+    const t = poso.replace(/\s+/g, ' ').replace(/^[^\wÀ-ÿ]+/, '').trim().split(' ');
     while (t.length && !/[a-zà-ÿ]{2,}/.test(t[t.length - 1])) t.pop();
-    p.posologie = t.join(' ');
+    poso = t.join(' ');
+    // une vraie ligne de médicament a un dosage dans le nom ou une posologie reconnaissable
+    const aDosage = /\d/.test(d.nom) && /\b(mg|g|µg|ug|mcg|ml|ui|u|%|unit)/i.test(d.nom + ' ' + b.brut);
+    if (!aDosage && !RE_POSO_REELLE.test(poso)) continue;
+    const p = { ligne: b.brut, nom: d.nom, dci: d.dci, posologie: poso };
     p.duree = lireDuree(p.posologie);
+    res.push(p);
   }
   return res;
+}
+
+// « 4 spécialité(s) prescrite(s) » : nombre annoncé par l'ordonnance, pour contrôle
+export function nombreAnnonce(lignesBrutes) {
+  const t = (Array.isArray(lignesBrutes) ? lignesBrutes.join('\n') : String(lignesBrutes));
+  const m = t.match(/\b(\d{1,2})\s*sp[ée]cialit[ée]\(?s?\)?\s*prescrite/i);
+  return m ? parseInt(m[1], 10) : null;
 }
 
 function lireDuree(t) {
@@ -203,7 +238,7 @@ export function distance(a, b) {
 // ---------- En-tête de l'ordonnance : médecin et date ----------
 const SPECIALITES = /\b(m[ée]decin g[ée]n[ée]raliste|m[ée]decine g[ée]n[ée]rale|g[ée]n[ée]raliste|cardiologue|dermatologue|endocrinologue|diab[ée]tologue|gastro-ent[ée]rologue|gastroent[ée]rologue|h[ée]patologue|gyn[ée]cologue|obst[ée]tricien(?:ne)?|neurologue|ophtalmologiste|ophtalmologue|oto-rhino-laryngologiste|orl|p[ée]diatre|pneumologue|psychiatre|radiologue|rhumatologue|urologue|n[ée]phrologue|chirurgien(?:ne)?(?: [a-zéèàç-]+)?|anesth[ée]siste|allergologue|angiologue|g[ée]riatre|h[ée]matologue|oncologue|canc[ée]rologue|infectiologue|interniste|m[ée]decine interne|biologiste|stomatologue|phl[ée]bologue|addictologue|nutritionniste|m[ée]decin du sport|kin[ée]sith[ée]rapeute|dentiste|chirurgien-dentiste|sage-femme|infirmi[eè]re?)\b/gi;
 
-export function extraireEntete(lignesBrutes) {
+export function extraireEntete(lignesBrutes, complet = null) {
   const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/)).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const texte = lignes.join('\n');
   const res = { nom: '', specialite: '', telephone: '', adresse: '', rpps: '', date: '' };
@@ -211,14 +246,17 @@ export function extraireEntete(lignesBrutes) {
   if (n) res.nom = 'Dr ' + n[1].trim().split(/\s+/).slice(0, 4).map(m => m.charAt(0) + m.slice(1).toLowerCase()).join(' ');
   const sp = [...new Set((texte.match(SPECIALITES) || []).map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()))];
   if (sp.length) res.specialite = sp.slice(0, 2).join(' – ');
-  const t = texte.match(/T[ée]l(?:[ée]phone)?\.?\s*:?\s*((?:\+33\s?|0)\d(?:[\s.]?\d{2}){4})/i);
-  if (t) res.telephone = t[1].replace(/[\s.]/g, '').replace(/(\d{2})(?=\d)/g, '$1 ').trim();
+  const texteComplet = complet ? complet.join('\n') : texte;
+  const RE_TEL = /T[ée]l(?:[ée]phone)?\.?\s*:?\s*((?:\+33\s?|0)\d(?:[\s.,]{0,2}\d{2}){4})/i;
+  const t = texte.match(RE_TEL) || texteComplet.match(RE_TEL);
+  if (t) res.telephone = t[1].replace(/[\s.,]/g, '').replace(/(\d{2})(?=\d)/g, '$1 ').trim();
   const rue = texte.match(/\b\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|all[ée]e|chemin|impasse|quai|cours|route|square|villa|rond-point)\s+[A-Za-zÀ-ÿ'’\- ]{2,40}/i);
   const cp = texte.match(/\b\d{5}\s+[A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\- ]{1,30}/);
   res.adresse = [rue && rue[0].trim(), cp && cp[0].replace(/\s+(?:T[ée]l.*)$/i, '').trim()].filter(Boolean).join('\n');
   const r = texte.match(/\b(10\d{9})\b/);
   if (r) res.rpps = r[1];
-  const d = texte.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texte.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/);
+  const d = texte.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texte.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/)
+    || texteComplet.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texteComplet.match(/,\s*(\d{2})\/(\d{2})\/(20\d{2})\b/);
   if (d) {
     const iso = `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}`;
     if (!isNaN(new Date(iso + 'T12:00:00'))) res.date = iso;

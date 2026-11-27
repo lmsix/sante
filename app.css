@@ -249,3 +249,5 @@ body.consultation .edition{display:none!important}
 .med-texte h3 small{font-weight:400;color:var(--doux);font-size:14px}
 .med-texte .poso{margin:6px 0 4px;font-weight:600}
 .med-texte .meta{color:var(--doux);font-size:14px;margin:0 0 2px}
+.ok-annonce{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);font-weight:600}
+.alerte-annonce{background:var(--alerte-fond);color:var(--alerte);font-weight:600}

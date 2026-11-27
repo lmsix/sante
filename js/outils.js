@@ -38,13 +38,13 @@ export function titreCase(s) {
   return (s || '').toLowerCase().replace(/(^|[\s\-'])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
 }
 
-// Réduit une photo (une ordonnance reste lisible à 1800 px)
+// Réduit une photo (2600 px : les petits chiffres d’un en-tête restent lisibles)
 export async function compresserImage(fichier) {
   if (!fichier.type.startsWith('image/') || fichier.type === 'image/gif' || fichier.type === 'image/svg+xml') return fichier;
   try {
     const url = URL.createObjectURL(fichier);
     const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
-    const max = 1800;
+    const max = 2600;
     const ratio = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas');
     c.width = Math.round(img.naturalWidth * ratio); c.height = Math.round(img.naturalHeight * ratio);

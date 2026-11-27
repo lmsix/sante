@@ -3,10 +3,10 @@ import { SCHEMAS, MOMENTS, FREQUENCES, CHAMPS_URGENCE, ANALYSES } from './schema
 import { lireCompteRendu } from './labo.js';
 import { $, $$, esc, aujourdhui, ajouterJours, dateFr, joursEntre, nombre, titreCase, compresserImage, urlBlob, oublierUrl, toast, confirmer, demander } from './outils.js';
 import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi } from './sauvegarde.js';
-import { lireImage, lirePdf, extrairePropositions, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
+import { lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '9';
+export const VERSION_APP = '11';
 const DATE_VERSION = '27/11/2026';
 
 const vue = $('#vue');
@@ -736,12 +736,12 @@ async function pageModifier(type, id, params) {
 function decomposerDenomination(r) {
   // ex. « DOLIPRANE 1000 mg, comprimé »
   const den = r.nom || '';
-  const [avantVirgule] = den.split(',');
+  const [avantVirgule] = den.split(/,(?!\d)/); // la virgule d'un dosage (« 1,25 mg ») n'est pas un séparateur
   const m = avantVirgule.match(/^(.*?)\s+(\d+(?:[.,]\d+)?(?:\s000)*\s?(?:mg|g|µg|microgrammes?|ml|ui|unités|%)(?:\s?\/\s?\d*[\d.,]*\s?(?:ml|g|mg|dose|unités)?)?.*)$/i);
   return {
     nom: titreCase(m ? m[1] : avantVirgule),
     dosage: m ? m[2].trim() : '',
-    forme: (r.forme || den.split(',').slice(1).join(',')).trim(),
+    forme: (r.forme || den.split(/,(?!\d)/).slice(1).join(',')).trim(),
     generique: (r.substances || '').toLowerCase()
   };
 }
@@ -766,35 +766,43 @@ const nombres = t => (db.normaliser(t).replace(/(\d)\s+(000)/g, '$1$2').match(/\
 // Rapproche une ligne lue d'un médicament : d'abord ta liste, puis la base publique
 async function rapprocher(p, meds) {
   const mots = jetons(p.nom);
+  const motsParen = jetons(p.dci);
   const cle = mots[0] || '';
+  const cleParen = motsParen[0] || '';
   p.existant = null; p.candidats = []; p.statut = 'absent'; p.correction = '';
   if (cle.length < 3) return p;
-  p.existant = meds.find(m => db.normaliser(m.nom).split(/\s+/)[0] === cle) || null;
+  const premierMot = m => db.normaliser(m.nom).split(/\s+/)[0];
+  p.existant = meds.find(m => premierMot(m) === cle || (cleParen.length >= 4 && premierMot(m) === cleParen)) || null;
   const index = await chargerIndexBdpm();
-  let cleTrouvee = index.has(cle) ? cle : '';
-  if (!cleTrouvee && cle.length >= 5) {
-    let meilleure = 9;
-    for (const k of index.keys()) {
-      if (Math.abs(k.length - cle.length) > 1) continue;
-      const d = distance(cle, k);
-      if (d < meilleure) { meilleure = d; cleTrouvee = k; }
+  // clés de recherche : le nom (souvent la molécule) et la mention entre parenthèses (souvent la marque)
+  const cles = [];
+  for (const k of [cle, cleParen]) {
+    if (k.length < 3 || cles.includes(k)) continue;
+    if (index.has(k)) { cles.push(k); continue; }
+    if (k.length >= 5) {
+      let meilleure = 9, trouvee = '';
+      for (const x of index.keys()) {
+        if (Math.abs(x.length - k.length) > 1) continue;
+        const d = distance(k, x);
+        if (d < meilleure) { meilleure = d; trouvee = x; }
+      }
+      if (trouvee && meilleure <= (k.length >= 7 ? 2 : 1)) { cles.push(trouvee); if (k === cle && !index.has(cleParen)) p.correction = trouvee.toUpperCase(); }
     }
-    if (meilleure > (cle.length >= 7 ? 2 : 1)) cleTrouvee = '';
-    if (cleTrouvee) p.correction = cleTrouvee.toUpperCase();
   }
-  if (!cleTrouvee) return p;
-  const nbLigne = nombres(p.nom), dciLigne = jetons(p.dci);
-  const notes = index.get(cleTrouvee).map(r => {
+  if (!cles.length) return p;
+  const tous = [...new Set(cles.flatMap(k => index.get(k)))];
+  const nbLigne = nombres(p.nom), motsLigne = [...new Set([...mots, ...motsParen])].filter(m => !/^\d/.test(m) && m.length >= 3);
+  const notes = tous.map(r => {
     const tr = jetons(r.nom), nr = nombres(r.nom);
     let score = 0;
-    for (const m of mots.slice(1)) if (!/^\d/.test(m) && m.length >= 3 && tr.some(t => t.startsWith(m) || m.startsWith(t))) score += 1;
+    for (const m of motsLigne) if (tr.some(t => t.startsWith(m) || m.startsWith(t))) score += 1;
     for (const n of nbLigne) if (nr.includes(n)) score += 2;
-    for (const d of dciLigne) if (d.length >= 4 && db.normaliser(r.substances).includes(d)) score += 1;
+    if (cleParen && index.has(cleParen) && cleParen !== cle && tr[0] === cleParen) score += 2; // marque précisée entre parenthèses
     if (/non commercialis/i.test(r.etat || '')) score -= 3;
     return { r, score };
   }).sort((a, b) => b.score - a.score);
   p.candidats = notes.slice(0, 6).map(x => x.r);
-  p.statut = p.correction ? 'proche' : (nbLigne.length && notes[0].score < 2 ? 'proche' : 'sur');
+  p.statut = p.correction ? 'proche' : (nbLigne.length && !nombres(p.candidats[0].nom).some(n => nbLigne.includes(n)) ? 'proche' : 'sur');
   return p;
 }
 
@@ -846,7 +854,7 @@ async function pageLecture(ordonnanceId, docId) {
 async function afficherPropositions(ord, lignes, doc, texteBrut) {
   const ordonnanceId = ord.id;
   const props = extrairePropositions(lignes);
-  const ent = extraireEntete(lignes);
+  const ent = extraireEntete(lignes, lignes.brutes);
   const medecins = await db.tous('medecins');
   const nomFamille = ent.nom ? db.normaliser(ent.nom.split(' ').pop()) : '';
   const medExistant = (ent.rpps && medecins.find(m => m.rpps === ent.rpps)) || (nomFamille.length >= 3 && medecins.find(m => db.normaliser(m.nom).split(/\s+/).includes(nomFamille))) || null;
@@ -865,7 +873,8 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
     ${doc ? `<img src="${urlBlob(doc)}" alt="Ordonnance" class="ordo-image">` : ''}
     <section class="groupe">
     <p class="discret">Compare chaque fiche avec l’ordonnance. Les lignes incertaines sont <b>décochées</b> : coche-les seulement si elles sont justes.${nbBdpm ? '' : ' Importe la base des médicaments (Sauvegarde et réglages) pour une meilleure reconnaissance.'}</p>
-    ${ent.nom || dateDiff ? `<article class="carte entete-ordo"><h2>En-tête de l’ordonnance</h2>
+    ${`<article class="carte entete-ordo"><h2>En-tête de l’ordonnance</h2>
+      <label class="champ"><span>Date de l’ordonnance${ent.date ? ' (lue sur le document)' : ' (non lue : vérifie-la)'}</span><input type="date" id="date-ordo" value="${esc(ent.date || ord.date)}"></label>
       ${ent.nom ? (medExistant ? `<p>Médecin reconnu : <b>${esc(medExistant.nom)}</b>, déjà dans ta liste.</p>
           ${medActuel && medActuel.id === medExistant.id ? '' : `<label class="interrupteur"><input type="checkbox" id="med-associer" checked><span>Associer l’ordonnance à ce médecin</span></label>`}`
         : `<label class="interrupteur"><input type="checkbox" id="med-creer" ${medActuel ? '' : 'checked'}><span>Créer ce médecin et l’associer à l’ordonnance</span></label>
@@ -876,8 +885,8 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
           <label class="champ"><span>Adresse</span><textarea id="med-adr" rows="2">${esc(ent.adresse)}</textarea></label>
           ${ent.rpps ? `<label class="champ"><span>N° RPPS</span><input id="med-rpps" value="${esc(ent.rpps)}"></label>` : ''}</div>
           ${medActuel ? `<p class="discret">L’ordonnance est actuellement associée à ${esc(medActuel.nom)}.</p>` : ''}`) : ''}
-      ${dateDiff ? `<label class="interrupteur"><input type="checkbox" id="date-maj" checked><span>Date lue : ${esc(dateFr(ent.date))}. Mettre la date de l’ordonnance à jour (actuellement ${esc(dateFr(ord.date))})</span></label>` : ''}
-    </article>` : ''}
+    </article>`}
+    ${(() => { const n = nombreAnnonce(lignes); return n == null ? '' : n === props.length ? `<p class="carte ok-annonce">L’ordonnance annonce ${n} médicament${n > 1 ? 's' : ''} : ${props.length} trouvé${props.length > 1 ? 's' : ''}.</p>` : `<p class="carte alerte-annonce">Attention : l’ordonnance annonce ${n} médicament${n > 1 ? 's' : ''}, l’app en a trouvé ${props.length}. Vérifie avec l’ordonnance et ajoute ceux qui manquent à la main.</p>`; })()}
     ${props.length ? '' : '<p class="carte">Aucun médicament reconnu. Si l’ordonnance est manuscrite ou peu lisible, essaie « Coller le texte de l’ordonnance » ou ajoute les médicaments à la main.</p>'}
     <div id="propositions">${props.map((p, lIndex) => {
       const garder = !!(p.existant || p.statut === 'sur');
@@ -890,7 +899,7 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
         <option value="n:" ${!p.existant && !p.candidats.length ? 'selected' : ''}>Nouveau : nom ci-dessous</option>
       </select></label>
       <label class="champ"><span>Nom si nouveau</span><input name="nom" value="${esc(titreCase(p.nom))}"></label>
-      ${p.dci ? `<p class="discret">Molécule indiquée : ${esc(p.dci)}</p>` : ''}
+      ${p.dci ? `<p class="discret">Entre parenthèses sur l’ordonnance : ${esc(p.dci)}</p>` : ''}
       <label class="champ"><span>Posologie</span><textarea name="posologie" rows="2">${esc(p.posologie)}</textarea></label>
       <label class="champ"><span>Fréquence</span><select name="frequence">${FREQUENCES.map(o => `<option value="${o.v}" ${o.v === devinerFrequence(p.posologie) ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select></label>
       <div class="puces">${MOMENTS.map(m => `<label class="puce-case"><input type="checkbox" name="moments" value="${m.v}" ${devinerMoments(p.posologie).includes(m.v) ? 'checked' : ''}><span>${m.l}</span></label>`).join('')}</div>
@@ -898,7 +907,7 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
     </article>`; }).join('')}</div>
     <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texteBrut || lignes.join('\n'))}</pre></details>
     <div class="actions collantes"><a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(ordonnanceId)}&debut=${esc(ord.date)}">Ajouter à la main</a>
-    ${props.length || ent.nom || dateDiff ? `<button class="btn" id="valider">${props.length ? 'Enregistrer' : 'Enregistrer l’en-tête'}</button>` : ''}</div></section>`;
+    ${true ? `<button class="btn" id="valider">${props.length ? 'Enregistrer' : 'Enregistrer l’en-tête'}</button>` : ''}</div></section>`;
 
   $$('.proposition [name="garder"]').forEach(c => c.addEventListener('change', () => c.closest('.proposition').classList.toggle('incertaine', !c.checked)));
   const cc = $('#med-creer');
@@ -913,7 +922,8 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
     } else if ($('#med-associer') && $('#med-associer').checked && medExistant) {
       ord.medecinId = medExistant.id; modifie = true;
     }
-    if ($('#date-maj') && $('#date-maj').checked) { ord.date = ent.date; modifie = true; }
+    const dSaisie = $('#date-ordo') && $('#date-ordo').value;
+    if (dSaisie && dSaisie !== ord.date) { ord.date = dSaisie; modifie = true; }
     if (modifie) await db.enregistrer('ordonnances', ord);
     return modifie;
   };
@@ -935,7 +945,7 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
         const nom = art.querySelector('[name="nom"]').value.trim();
         if (!nom) continue;
         const dm = nom.match(/^(.*?)\s+(\d[\d.,\s]*\s?(?:mg|g|µg|ml|ui|u\/ml|%)\S*)/i);
-        medicamentId = (await db.enregistrer('medicaments', { nom: titreCase(dm ? dm[1] : nom), dosage: dm ? dm[2] : '', generique: (p.dci || '').toLowerCase() })).id;
+        medicamentId = (await db.enregistrer('medicaments', { nom: titreCase(dm ? dm[1] : nom), dosage: dm ? dm[2] : '', generique: '' })).id;
       }
       await db.enregistrer('traitements', {
         medicamentId, ordonnanceId, debut: ord.date, fin: ajouterDuree(ord.date, p.duree),
