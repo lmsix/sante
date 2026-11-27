@@ -824,12 +824,11 @@ async function pageResultats(examenId, docId) {
   try { lignes = estPdf ? await lirePdf(doc.blob, prog) : await lireImage(doc.blob, prog); }
   catch (e) { $('#etat-lecture').innerHTML = `<p>La lecture n’a pas pu se faire : ${esc(e.message)}</p>`; return; }
 
-  const { resultats, anteriorites, entete: ent } = lireCompteRendu(lignes);
+  const { resultats, entete: ent } = lireCompteRendu(lignes);
   const contacts = await db.tous('medecins');
   const labo = ent.labo ? trouverContact(contacts, ent.labo) : null;
   const presc = ent.prescripteur ? trouverContact(contacts, ent.prescripteur) : null;
   const dateDiff = ent.date && ent.date !== ex.date;
-  const dates = Object.keys(anteriorites).sort().reverse();
   const nomPresc = ent.prescripteur ? 'Dr ' + ent.prescripteur.toLowerCase().replace(/(^|[\s\-'])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase()) : '';
 
   vue.innerHTML = `${entete('Vérifier les résultats', { retour })}
@@ -848,8 +847,6 @@ async function pageResultats(examenId, docId) {
           <td><input name="min" class="num" value="${esc(r.min)}"></td><td><input name="max" class="num" value="${esc(r.max)}"></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="carte">Aucun résultat reconnu. Si c’est une photo ou un scan, la reconnaissance a pu échouer : saisis les valeurs à la main (crayon sur la fiche de l’examen).</p>'}
     </section>
-    ${dates.length ? `<section class="carte"><h2>Antériorités</h2><p class="discret">Le compte rendu rappelle tes résultats précédents. Les ajouter permet de tracer l’évolution dès maintenant (ils ne remplacent pas un résultat déjà saisi à cette date).</p>
-      ${dates.map(d => `<label class="interrupteur"><input type="checkbox" name="ant" value="${esc(d)}" checked><span>Ajouter les ${anteriorites[d].length} résultats du ${esc(dateFr(d))}</span></label>`).join('')}</section>` : ''}
     <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(lignes.join('\n'))}</pre></details>
     <div class="actions collantes"><button class="btn" id="enregistrer-res">Enregistrer</button></div>`;
 
@@ -880,25 +877,7 @@ async function pageResultats(examenId, docId) {
     ex.resultats = fusionner(ex.resultats, choisis);
     if (ent.labo && (!ex.intitule || ex.intitule === 'Bilan biologique') && choisis.length) ex.intitule = 'Bilan biologique';
     await db.enregistrer('examens', ex);
-    // Antériorités : complètent un examen existant à cette date, ou en créent un
-    let nAnt = 0;
-    const tousEx = await db.tous('examens');
-    for (const c of $$('[name="ant"]:checked')) {
-      const d = c.value;
-      const nomsChoisis = new Set(choisis.map(r => db.normaliser(r.nom)));
-      const valeurs = anteriorites[d].filter(a => nomsChoisis.has(db.normaliser(a.nom))).map(a => ({ nom: a.nom, valeur: a.valeur, unite: a.unite, min: a.min, max: a.max }));
-      if (!valeurs.length) continue;
-      let cible = tousEx.find(e => e.date === d && e.id !== ex.id && (e.type === ex.type || e.realisateurId === ex.realisateurId));
-      if (cible) {
-        const noms = new Set((cible.resultats || []).map(r => db.normaliser(r.nom)));
-        cible.resultats = (cible.resultats || []).concat(valeurs.filter(v => !noms.has(db.normaliser(v.nom))));
-      } else {
-        cible = { date: d, type: ex.type, intitule: ex.intitule || 'Bilan biologique', realisateurId: ex.realisateurId || '', prescripteurId: '', resultats: valeurs, notes: `Résultats repris des antériorités du compte rendu du ${dateFr(ex.date)}.` };
-      }
-      await db.enregistrer('examens', cible);
-      nAnt += valeurs.length;
-    }
-    toast(`${choisis.length} résultat${choisis.length > 1 ? 's' : ''} enregistré${choisis.length > 1 ? 's' : ''}${nAnt ? ` + ${nAnt} antériorités` : ''}`);
+    toast(`${choisis.length} résultat${choisis.length > 1 ? 's' : ''} enregistré${choisis.length > 1 ? 's' : ''}`);
     aller(`#/voir/examens/${ex.id}`);
   };
 }

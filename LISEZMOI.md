@@ -22,7 +22,7 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - Examens › « Importer un compte rendu de laboratoire » (ou « Lire les résultats » sous un PDF déjà joint à un examen).
 - Un PDF numérique est lu directement (sans reconnaissance d'image) : analyse, valeur, unité, valeurs de référence.
 - En-tête : date du prélèvement, laboratoire (créé ou associé comme « Réalisé par »), médecin prescripteur.
-- Les « antériorités » du compte rendu peuvent être ajoutées comme examens aux dates correspondantes, pour tracer les courbes tout de suite.
+- Les « antériorités » du compte rendu ne sont jamais transformées en examens : seuls les résultats du jour sont enregistrés.
 - Saisie manuelle : liste des analyses courantes proposée, unité remplie automatiquement. Les valeurs de référence ne sont jamais inventées : elles viennent du compte rendu.
 
 ## 1. Mettre l'app en ligne (GitHub Pages, gratuit)
