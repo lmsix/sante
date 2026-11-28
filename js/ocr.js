@@ -277,7 +277,21 @@ export function extraireEntete(lignesBrutes, complet = null) {
   if (t) res.telephone = t[1].replace(/^\+33\s?/, '0').replace(/\D/g, '').replace(/(\d{2})(?=\d)/g, '$1 ').trim();
   // Adresse : la rue, puis le code postal et la ville qui la suivent (pas ceux du tampon de la pharmacie)
   const RE_RUE = /\b\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|all[ée]e|chemin|impasse|quai|cours|route|square|villa|rond-point)\s+[A-Za-zÀ-ÿ'’\- ]{2,40}/i;
-  const RE_CP = /\b(\d{5})[ \t]+([A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\-]{2,}(?:[ \t]+(?:CEDEX|[A-ZÀ-Þ][A-ZÀ-Þa-zà-ÿ'’\-]{3,}))?)/;
+  // code postal puis ville, éventuellement collés (« 75015PARiIS ») ; une minuscule parasite dans une ville en majuscules est retirée
+  const RE_CP = /\b(\d{5})[ \t]*([A-Za-zÀ-ÿ'’\-]{3,}(?:[ \t]+(?:CEDEX|[A-ZÀ-Þ][A-ZÀ-Þ'’\-]{3,}))?)/;
+  const ville = v => {
+    let w = v.trim();
+    if ((w.match(/[A-ZÀ-Þ]/g) || []).length >= 3) w = w.replace(/[a-zà-ÿ]/g, '');
+    return w.replace(/(.)\1{2,}/g, '$1$1');
+  };
+  const formerCP = c => {
+    let v = ville(c[2]);
+    // grandes villes à arrondissements : la ville se déduit du code postal
+    if (/^75(0[0-2]\d|116)$/.test(c[1]) && distance(v.replace(/\s.*$/, ''), 'PARIS') <= 2) v = 'PARIS';
+    if (/^6900\d$/.test(c[1]) && distance(v.replace(/\s.*$/, ''), 'LYON') <= 2) v = 'LYON';
+    if (/^130(0\d|1[0-6])$/.test(c[1]) && distance(v.replace(/\s.*$/, ''), 'MARSEILLE') <= 3) v = 'MARSEILLE';
+    return `${c[1]} ${v}`;
+  };
   let rue = null, cp = null;
   // « TS015 » lu à la place de « 75015 » : on corrige les lettres prises pour des chiffres dans les codes postaux
   const CORR = { O: '0', o: '0', D: '0', Q: '0', I: '1', l: '1', i: '1', '|': '1', S: '5', s: '5', T: '7', B: '8', Z: '2', z: '2', G: '6', A: '4', g: '9' };
@@ -289,9 +303,9 @@ export function extraireEntete(lignesBrutes, complet = null) {
     // le code postal suit la rue : sur la même ligne ou l'une des deux suivantes
     const apres = corrigerCP(src.slice(m.index + m[0].length).split('\n').slice(0, 3).join('\n'));
     const c = apres.match(RE_CP);
-    if (c) { cp = `${c[1]} ${c[2]}`; break; }
+    if (c) { cp = formerCP(c); break; }
   }
-  if (!cp) { const c = texte.match(RE_CP); if (c) cp = `${c[1]} ${c[2]}`; }
+  if (!cp) { const c = texte.match(RE_CP); if (c) cp = formerCP(c); }
   res.adresse = [rue, cp].filter(Boolean).join('\n');
   const r = texte.match(/\b(10\d{9})\b/);
   if (r) res.rpps = r[1];

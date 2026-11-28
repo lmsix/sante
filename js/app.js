@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '14';
+export const VERSION_APP = '15';
 const DATE_VERSION = '27/11/2026';
 
 const vue = $('#vue');
