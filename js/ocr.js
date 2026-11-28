@@ -133,7 +133,9 @@ function debutMedicament(l) {
   if (MOTS_EXCLUS.test(premier.replace(/[.:]/g, ''))) return false;
   // au moins deux mots « techniques » (majuscules, dosage) au début
   const techniques = mots.slice(0, 3).filter(m => MAJ.test(m) || /^\(/.test(m)).length;
-  return techniques >= 2 || (mots.length <= 3 && premier.length >= 5);
+  if (techniques >= 2 || (mots.length <= 3 && premier.length >= 5)) return true;
+  // « CORTANCYL - Par voie orale : 15 mg le matin » : un nom en majuscules suivi d'un tiret ou de deux-points, puis d'une posologie
+  return premier.length >= 4 && /^[-–:]$/.test(mots[1] || '') && RE_POSO_REELLE.test(mots.slice(2).join(' '));
 }
 
 // Découpe « NOM DOSAGE FORME (DCI) posologie… »
@@ -190,7 +192,7 @@ export function extrairePropositions(lignesBrutes) {
     let poso = [d.posologie, ...b.posoLignes].filter(Boolean).join(' ');
     const t = poso.replace(/\s+/g, ' ').replace(/^[^\wÀ-ÿ]+/, '').trim().split(' ');
     while (t.length && !/[a-zà-ÿ]{2,}/.test(t[t.length - 1])) t.pop();
-    poso = t.join(' ');
+    poso = t.join(' ').replace(/\s*\bQSP\b.*$/i, '').trim(); // « QSP 4 mois » : durée globale, traitée à part
     // une vraie ligne de médicament a un dosage dans le nom ou une posologie reconnaissable
     const aDosage = /\d/.test(d.nom) && /\b(mg|g|µg|ug|mcg|ml|ui|u|%|unit)/i.test(d.nom + ' ' + b.brut);
     if (!aDosage && !RE_POSO_REELLE.test(poso)) continue;
@@ -198,6 +200,8 @@ export function extrairePropositions(lignesBrutes) {
     p.duree = lireDuree(p.posologie);
     res.push(p);
   }
+  const qsp = lignes.join(' ').match(/\bQSP\s*:?\s*(\d+)\s*(jours?|j\b|semaines?|mois)/i);
+  if (qsp) for (const p of res) if (!p.duree) p.duree = lireDuree(`pendant ${qsp[1]} ${qsp[2]}`);
   return res;
 }
 
@@ -267,7 +271,11 @@ export function extraireEntete(lignesBrutes, complet = null) {
   const texte = lignes.join('\n');
   const res = { nom: '', specialite: '', telephone: '', adresse: '', rpps: '', date: '' };
   const n = texte.match(/\b(?:Docteur|Dr\.?|Professeur|Pr\.?)\s+((?:[A-ZÀ-Þ][A-Za-zÀ-ÿ'’\-]+\s*){1,4})/);
-  if (n) res.nom = 'Dr ' + n[1].trim().split(/\s+/).slice(0, 4).map(m => m.charAt(0) + m.slice(1).toLowerCase()).join(' ');
+  if (n) {
+    const mots = n[1].trim().split(/\s+/).slice(0, 4);
+    while (mots.length > 1 && mots[mots.length - 1].length < 3) mots.pop(); // « … DOMNARIU Hr » : débris de lecture
+    res.nom = 'Dr ' + mots.map(m => m.charAt(0) + m.slice(1).toLowerCase()).join(' ');
+  }
   const sp = [...new Set((texte.match(SPECIALITES) || []).map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()))];
   if (sp.length) res.specialite = sp.slice(0, 2).join(' – ');
   const texteComplet = complet ? complet.join('\n') : texte;
@@ -278,19 +286,20 @@ export function extraireEntete(lignesBrutes, complet = null) {
   // Adresse : la rue, puis le code postal et la ville qui la suivent (pas ceux du tampon de la pharmacie)
   const RE_RUE = /\b\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|all[ée]e|chemin|impasse|quai|cours|route|square|villa|rond-point)\s+[A-Za-zÀ-ÿ'’\- ]{2,40}/i;
   // code postal puis ville, éventuellement collés (« 75015PARiIS ») ; une minuscule parasite dans une ville en majuscules est retirée
-  const RE_CP = /\b(\d{5})[ \t]*([A-Za-zÀ-ÿ'’\-]{3,}(?:[ \t]+(?:CEDEX|[A-ZÀ-Þ][A-ZÀ-Þ'’\-]{3,}))?)/;
+  const RE_CP = /\b(\d{2}[ \t]?\d{3})[ \t]*([A-Za-zÀ-ÿ'’\-]{3,}(?:[ \t]+(?:CEDEX|[A-ZÀ-Þ][A-ZÀ-Þ'’\-]{3,}))?)/;
   const ville = v => {
     let w = v.trim();
     if ((w.match(/[A-ZÀ-Þ]/g) || []).length >= 3) w = w.replace(/[a-zà-ÿ]/g, '');
     return w.replace(/(.)\1{2,}/g, '$1$1');
   };
   const formerCP = c => {
+    c = [c[0], c[1].replace(/\s/g, ''), c[2]];
     let v = ville(c[2]);
     // grandes villes à arrondissements : la ville se déduit du code postal
     if (/^75(0[0-2]\d|116)$/.test(c[1]) && distance(v.replace(/\s.*$/, ''), 'PARIS') <= 2) v = 'PARIS';
     if (/^6900\d$/.test(c[1]) && distance(v.replace(/\s.*$/, ''), 'LYON') <= 2) v = 'LYON';
     if (/^130(0\d|1[0-6])$/.test(c[1]) && distance(v.replace(/\s.*$/, ''), 'MARSEILLE') <= 3) v = 'MARSEILLE';
-    return `${c[1]} ${v}`;
+    return `${c[1].replace(/\s/g, '')} ${v}`;
   };
   let rue = null, cp = null;
   // « TS015 » lu à la place de « 75015 » : on corrige les lettres prises pour des chiffres dans les codes postaux
@@ -299,7 +308,7 @@ export function extraireEntete(lignesBrutes, complet = null) {
   for (const src of [texte, texteComplet]) {
     const m = src.match(RE_RUE);
     if (!m) continue;
-    rue = rue || m[0].trim();
+    rue = rue || m[0].replace(/[\s\-–,]+$/, '').trim();
     // le code postal suit la rue : sur la même ligne ou l'une des deux suivantes
     const apres = corrigerCP(src.slice(m.index + m[0].length).split('\n').slice(0, 3).join('\n'));
     const c = apres.match(RE_CP);
@@ -314,6 +323,14 @@ export function extraireEntete(lignesBrutes, complet = null) {
   if (d) {
     const iso = `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}`;
     if (!isNaN(new Date(iso + 'T12:00:00'))) { res.date = iso; res.dateSure = true; }
+  }
+  if (!res.date) {
+    // « le mercredi 2 septembre 2026 »
+    const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+    const sa = x => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const dl = sa(texte).match(/\ble\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*(\d{1,2})(?:er)?\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\s+(\d{4})/)
+      || sa(texteComplet).match(/\ble\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*(\d{1,2})(?:er)?\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\s+(\d{4})/);
+    if (dl) { res.date = `${dl[3]}-${String(MOIS.indexOf(dl[2]) + 1).padStart(2, '0')}-${dl[1].padStart(2, '0')}`; res.dateSure = true; }
   }
   if (!res.date) {
     // Dernier recours (date sous un tampon) : la plus ancienne date récente du document, à vérifier

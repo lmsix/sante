@@ -1,5 +1,5 @@
 // Service worker : l'app fonctionne hors ligne. Il ne met en cache que le code de l'app, jamais tes données.
-const VERSION = 'dossier-sante-v15';
+const VERSION = 'dossier-sante-v16';
 const COQUILLE = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/app.js', 'js/labo.js', 'js/db.js', 'js/outils.js', 'js/schemas.js', 'js/sauvegarde.js', 'js/ocr.js',

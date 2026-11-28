@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '15';
+export const VERSION_APP = '16';
 const DATE_VERSION = '27/11/2026';
 
 const vue = $('#vue');
@@ -803,7 +803,10 @@ async function rapprocher(p, meds) {
     return { r, score };
   }).sort((a, b) => b.score - a.score);
   p.candidats = notes.slice(0, 6).map(x => x.r);
-  p.statut = p.correction ? 'proche' : (nbLigne.length && !nombres(p.candidats[0].nom).some(n => nbLigne.includes(n)) ? 'proche' : 'sur');
+  const dosagesDifferents = new Set(p.candidats.map(c => nombres(c.nom).join('/'))).size > 1;
+  p.statut = p.correction ? 'proche'
+    : nbLigne.length ? (nombres(p.candidats[0].nom).some(n => nbLigne.includes(n)) ? 'sur' : 'proche')
+    : (dosagesDifferents ? 'proche' : 'sur'); // pas de dosage écrit et plusieurs dosages existent : à vérifier
   return p;
 }
 
