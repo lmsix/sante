@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { extraireRenouvellement, lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '19';
+export const VERSION_APP = '21';
 const DATE_VERSION = '28/11/2026';
 
 const vue = $('#vue');
@@ -527,7 +527,7 @@ async function afficherDocument(id, apresSuppression) {
   const url = urlBlob(d);
   dlg.innerHTML = `<div class="barre"><button class="btn secondaire" data-fermer>Fermer</button>
     <a class="btn secondaire" href="${url}" target="_blank" rel="noopener">Ouvrir</a>
-    <button class="btn danger" data-suppr>${ico('poubelle')} Supprimer</button></div>
+    <button class="btn danger edition" data-suppr>${ico('poubelle')} Supprimer</button></div>
     <div class="cadre">${d.mime === 'application/pdf' ? `<iframe src="${url}" title="Document PDF"></iframe>` : `<img src="${url}" alt="${esc(d.nom || 'Document')}">`}</div>`;
   $('[data-fermer]', dlg).onclick = () => dlg.close();
   $('[data-suppr]', dlg).onclick = async () => {
@@ -633,7 +633,7 @@ async function pageVoir(type, id) {
         return `<section class="groupe"><h2>Examens à faire</h2><article class="carte suivi-bio">
           <p><b>${esc(plan.intitule)}</b></p>
           <p class="discret">${esc(plan.rythme)}${plan.total > 1 ? `, ${plan.total} fois` : ''} à partir du ${esc(dateFr(o.date))}</p>
-          <div class="barre"><span style="width:${pct}%"></span></div>
+          <div class="jauge-bio"><span style="width:${pct}%"></span></div>
           <p><b>${plan.faits}</b> réalisé${plan.faits > 1 ? 's' : ''} sur <b>${plan.total}</b>${plan.prevus ? `, ${plan.prevus} déjà prévu${plan.prevus > 1 ? 's' : ''}` : ''}</p>
           ${plan.termine ? '<p class="ok-annonce">Tous les examens de cette ordonnance sont faits.</p>'
             : plan.prochaine ? `<p class="${plan.retard ? 'alerte-annonce' : ''}">Prochain examen ${plan.retard ? 'prévu depuis le' : 'prévu vers le'} <b>${esc(dateFr(plan.prochaine))}</b></p>
@@ -1330,6 +1330,30 @@ async function pageUrgence(edition) {
     <p class="discret">Les secours consultent en priorité la fiche médicale d’urgence de l’app Santé d’iOS, visible depuis l’écran verrouillé. Pense à la remplir aussi.</p>`;
 }
 
+// ---------- Lien Dropbox ----------
+// Un lien de partage www.dropbox.com ne se télécharge pas depuis une app web (CORS) ;
+// le même lien sur dl.dropboxusercontent.com, lui, le permet.
+function lienDirectDropbox(lien) {
+  let u;
+  try { u = new URL(String(lien || '').trim()); } catch (e) { throw new Error('Ce n’est pas un lien valide. Colle le lien copié dans Dropbox.'); }
+  if (!/(^|\.)dropbox\.com$|(^|\.)dropboxusercontent\.com$/.test(u.hostname)) throw new Error('Ce lien ne vient pas de Dropbox.');
+  if (/\/(home|work)(\/|$)/.test(u.pathname) && !/\/(s|scl)\//.test(u.pathname)) throw new Error('C’est l’adresse d’un dossier Dropbox, pas un lien de partage. Utilise « Copier le lien ».');
+  u.protocol = 'https:';
+  u.hostname = 'dl.dropboxusercontent.com';
+  u.searchParams.delete('raw');
+  u.searchParams.set('dl', '1');
+  return u.toString();
+}
+async function telechargerDropbox(lien) {
+  let rep;
+  try { rep = await fetch(lienDirectDropbox(lien), { cache: 'no-store' }); }
+  catch (e) { throw new Error('Téléchargement impossible. Vérifie la connexion internet, ou que le lien Dropbox est toujours actif.'); }
+  if (!rep.ok) throw new Error(rep.status === 404 || rep.status === 410 ? 'Dropbox ne trouve plus ce fichier : le lien a peut-être été supprimé. Recopie-le dans Dropbox.' : `Dropbox a répondu par une erreur (${rep.status}).`);
+  const blob = await rep.blob();
+  if (/text\/html/.test(rep.headers.get('content-type') || '') || blob.size < 40) throw new Error('Le lien ne mène pas au fichier publié. Recopie le lien de dossier-sante-iphone.mds dans Dropbox.');
+  return new File([blob], 'dossier-sante-iphone.mds', { type: 'application/octet-stream' });
+}
+
 // ---------- Sauvegarde et réglages ----------
 async function pageSauvegarde() {
   const derniere = await db.reglage('derniereSauvegarde');
@@ -1341,14 +1365,22 @@ async function pageSauvegarde() {
 
   const publieLe = await db.reglage('publieLe');
   const poignee = await db.reglage('fichierPublication');
+  const lienDbx = await db.reglage('lienDropbox');
   vue.innerHTML = `${entete(consultation ? 'Mise à jour et réglages' : 'Publication et réglages', { retour: '#/plus' })}
     ${consultation ? `<section class="carte"><h2>Mettre à jour depuis le PC</h2>
       <p>${publieLe ? `Données actuelles : publication du PC du <b>${esc(dateFr(publieLe))}</b>.` : 'Aucune donnée reçue du PC pour l’instant.'}</p>
-      <p class="discret">Choisis le fichier <b>dossier-sante-iphone.mds</b> dans ton dossier Dropbox, puis saisis le mot de passe de publication.</p>
-      <label class="btn">${ico('sauvegarde')} Choisir le fichier publié<input type="file" id="maj-pc" hidden></label></section>`
+      ${lienDbx ? `<div class="actions gauche"><button class="btn" id="maj-lien">${ico('sauvegarde')} Mettre à jour depuis Dropbox</button></div>
+        <p class="discret">Télécharge la dernière publication avec le lien enregistré. <button class="lien" id="changer-lien">Changer le lien</button></p>`
+      : `<h3>Mise à jour en une touche (recommandé)</h3>
+        <p class="discret">Dans l’app <b>Dropbox</b> de l’iPhone, touche les <b>•••</b> à côté de <b>dossier-sante-iphone.mds</b>, puis <b>Partager</b> et <b>Copier le lien</b>. Colle-le ici, une seule fois.</p>
+        <label class="champ"><span>Lien Dropbox du fichier publié</span><input id="lien-dbx" type="url" inputmode="url" placeholder="https://www.dropbox.com/scl/fi/…" autocomplete="off"></label>
+        <div class="actions gauche"><button class="btn" id="enreg-lien">Enregistrer le lien et mettre à jour</button></div>`}
+      <details><summary>Autre méthode : choisir le fichier</summary>
+      <p class="discret">Choisis le fichier <b>dossier-sante-iphone.mds</b>, puis saisis le mot de passe de publication.</p>
+      <label class="btn secondaire">${ico('sauvegarde')} Choisir le fichier publié<input type="file" id="maj-pc" hidden></label></details></section>`
     : `<section class="carte"><h2>Publier vers l’iPhone</h2>
       <p>${publieLe ? `Dernière publication le <b>${esc(dateFr(publieLe))}</b>.` : 'Jamais publié.'}${poignee && poignee.name ? ` Fichier : <b>${esc(poignee.name)}</b>.` : ''}</p>
-      <p class="discret">Crée un fichier chiffré avec toutes tes fiches, à enregistrer dans ton dossier Dropbox. Sur l’iPhone, l’app le relit avec « Mettre à jour ». La première fois, choisis l’emplacement dans Dropbox : l’app le retient pour les fois suivantes.</p>
+      <p class="discret">Crée un fichier chiffré avec toutes tes fiches, à enregistrer dans ton dossier Dropbox. Sur l’iPhone, l’app le relit avec « Mettre à jour ». La première fois, choisis l’emplacement dans Dropbox : l’app le retient pour les fois suivantes, et le lien Dropbox de l’iPhone reste valable à chaque nouvelle publication.</p>
       <div class="actions gauche"><button class="btn" id="publier">${ico('sauvegarde')} Publier maintenant</button>
       ${poignee ? '<button class="btn secondaire" id="changer-fichier">Changer d’emplacement</button>' : ''}</div></section>`}
     <section class="carte"><h2>Cet appareil</h2>
@@ -1401,6 +1433,30 @@ async function pageSauvegarde() {
     await db.definirReglage('role', consultation ? 'principal' : 'consultation');
     rendre();
   };
+  // Mise à jour par lien Dropbox : téléchargement direct, sans passer par l'app Fichiers
+  const majParLien = async lien => {
+    const r = await demander('Mot de passe de publication', [{ nom: 'mdp', libelle: 'Mot de passe choisi sur le PC', type: 'password', requis: true }], 'Mettre à jour');
+    if (!r) return;
+    toast('Téléchargement depuis Dropbox…');
+    let f;
+    try { f = await telechargerDropbox(lien); }
+    catch (err) { toast(err.message); return; }
+    toast('Déchiffrement en cours…');
+    try { const d = await importerPublication(f, r.mdp); toast(`Mis à jour : publication du ${dateFr(d)}`); aller('#/'); }
+    catch (err) { toast(err.message); }
+  };
+  const bml = $('#maj-lien');
+  if (bml) bml.onclick = () => majParLien(lienDbx);
+  const bcl = $('#changer-lien');
+  if (bcl) bcl.onclick = async () => { await db.definirReglage('lienDropbox', ''); pageSauvegarde(); };
+  const bel = $('#enreg-lien');
+  if (bel) bel.onclick = async () => {
+    const l = $('#lien-dbx').value.trim();
+    try { lienDirectDropbox(l); } catch (err) { toast(err.message); return; }
+    await db.definirReglage('lienDropbox', l);
+    majParLien(l);
+  };
+
   const mp = $('#maj-pc');
   if (mp) mp.onchange = async e => {
     const f = e.target.files[0];

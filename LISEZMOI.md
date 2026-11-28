@@ -24,6 +24,17 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Correctif (version 21)
+
+- La visionneuse des documents (ordonnances, comptes rendus) affiche de nouveau ses boutons Fermer et Ouvrir ; ils étaient écrasés depuis la version 17.
+- En mode consultation (iPhone), le bouton Supprimer de la visionneuse est masqué.
+
+## Mise à jour de l'iPhone par lien Dropbox (version 20)
+
+- Sur l'iPhone (mode consultation), « Mise à jour et réglages » accepte le lien de partage Dropbox du fichier dossier-sante-iphone.mds. Dans l'app Dropbox : ••• à côté du fichier › Partager › Copier le lien, puis coller dans l'app, une seule fois.
+- Ensuite, « Mettre à jour depuis Dropbox » télécharge la dernière publication directement, sans passer par l'app Fichiers. Le lien reste valable à chaque nouvelle publication du PC.
+- L'ancienne méthode (choisir le fichier) reste disponible sous « Autre méthode ».
+
 ## Traitements arrivés en fin d'ordonnance (version 19)
 
 - Quand la durée d'une ordonnance est passée (ex. « pendant 6 mois »), le médicament n'est plus « en cours ». Il apparaît alors dans « Terminés récemment » (Mes médicaments) et dans « À surveiller » sur l'accueil.

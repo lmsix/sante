@@ -253,8 +253,8 @@ body.consultation .edition{display:none!important}
 .alerte-annonce{background:var(--alerte-fond);color:var(--alerte);font-weight:600}
 
 .suivi-bio p{margin:.3rem 0}
-.barre{height:.55rem;border-radius:1rem;background:color-mix(in srgb,currentColor 12%,transparent);overflow:hidden;margin:.5rem 0}
-.barre span{display:block;height:100%;background:var(--action);border-radius:1rem}
+.jauge-bio{height:.55rem;border-radius:1rem;background:color-mix(in srgb,currentColor 12%,transparent);overflow:hidden;margin:.5rem 0}
+.jauge-bio span{display:block;height:100%;background:var(--action);border-radius:1rem}
 
 .resultat-ordo{padding:0;overflow:hidden;margin-bottom:12px}
 .resultat-ordo .tete-res{display:flex;align-items:center;gap:10px;padding:14px 16px;color:inherit;text-decoration:none}
@@ -269,3 +269,7 @@ table.resultats.compact td{padding:8px 16px}
 .etiquette.discrete{background:var(--surface2);color:var(--doux)}
 .carte.med.fini{opacity:.95;border-left:4px solid var(--alerte)}
 .termines .actions{margin-top:8px;gap:8px}
+
+button.lien{background:none;border:0;padding:0;color:var(--action);text-decoration:underline;font:inherit;cursor:pointer;min-height:0}
+.carte details summary{cursor:pointer;color:var(--action);margin:12px 0 6px}
+.carte h3{font-size:15px;margin:10px 0 4px}
