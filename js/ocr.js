@@ -270,7 +270,7 @@ export function extraireEntete(lignesBrutes, complet = null) {
   const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/)).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const texte = lignes.join('\n');
   const res = { nom: '', specialite: '', telephone: '', adresse: '', rpps: '', date: '' };
-  const n = texte.match(/\b(?:Docteur|Dr\.?|Professeur|Pr\.?)\s+((?:[A-ZÀ-Þ][A-Za-zÀ-ÿ'’\-]+\s*){1,4})/);
+  const n = texte.match(/\b(?:Docteur|Dr\.?|Professeur|Pr\.?)[ \t]+((?:[A-ZÀ-Þ][A-Za-zÀ-ÿ'’\-]+[ \t]*){1,4})/);
   if (n) {
     const mots = n[1].trim().split(/\s+/).slice(0, 4);
     while (mots.length > 1 && mots[mots.length - 1].length < 3) mots.pop(); // « … DOMNARIU Hr » : débris de lecture
@@ -364,4 +364,30 @@ export function lignesDepuisItems(items) {
     }
     return txt.replace(/\s+/g, ' ').trim();
   }).filter(Boolean);
+}
+
+// Ordonnance d'examens : « Bilan sanguin… à renouveler tous les mois pendant 1 an », « AR 11 fois », « QSP 1 an »
+const MOTS_ANALYSES = /\b(bilan|nfs|num[ée]ration|ionogramme|cr[ée]atinin|glyc[ée]mie|hba1c|h[ée]moglobine glyqu|tsh|t4|ferritine|cholest|triglyc|lipidique|cr[ée]atinine|ur[ée]e|transaminases|asat|alat|gamma|crp|vs\b|inr|tp\b|plaquettes|vitamine d|25.?oh|psa|albumin|microalbumin|ecbu|prise de sang|bilan h[ée]patique|bilan r[ée]nal|kali[ée]mie|natr[ée]mie|ac\.? urique|radiographie|[ée]chographie|scanner|irm|mammographie|doppler|holter|ecg)\b/i;
+
+export function extraireRenouvellement(lignesBrutes) {
+  const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/)).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const texte = sansAccents(lignes.join('\n'));
+  const res = { intitule: '', rythme: '', nombre: '', dureeMois: 0, trouve: false };
+  const analyses = lignes.filter(l => MOTS_ANALYSES.test(l) && l.length < 200 && !/r[ée]sultat|valeurs? de r[ée]f|\.{4}|\||demande n|objectif|cible|risque|[ée]dit[ée] le/i.test(l));
+  if (analyses.length) res.intitule = analyses.slice(0, 3).join(' ; ').replace(/^[^A-Za-zÀ-ÿ]+/, '').slice(0, 180);
+  const rythmes = [[/toutes les semaines|chaque semaine|hebdomadaire|1 fois par semaine/, 'Toutes les semaines'], [/tous les 2 mois|tous les deux mois|bimestriel/, 'Tous les 2 mois'],
+    [/tous les 3 mois|tous les trois mois|trimestriel/, 'Tous les 3 mois'], [/tous les 6 mois|tous les six mois|semestriel/, 'Tous les 6 mois'],
+    [/tous les ans|annuel/, 'Tous les ans'], [/tous les mois|chaque mois|mensuel|1 fois par mois|une fois par mois/, 'Tous les mois']];
+  for (const [re, r] of rythmes) if (re.test(texte)) { res.rythme = r; break; }
+  const ren = texte.match(/(?:a renouveler|renouvel\w*|\bar\b)\s*:?\s*(\d{1,2})\s*fois/);
+  if (ren) { res.nombre = String(parseInt(ren[1], 10) + 1); if (!res.rythme) res.rythme = 'Tous les mois'; } // « à renouveler 11 fois » : 1 + 11 examens
+  const duree = texte.match(/(?:pendant|qsp|durant|sur)\s*(\d{1,2}|un|une)\s*(ans?|mois)\b/);
+  if (duree) { const n = /^\d/.test(duree[1]) ? parseInt(duree[1], 10) : 1; res.dureeMois = /an/.test(duree[2]) ? n * 12 : n; }
+  if (!res.nombre && res.dureeMois && res.rythme) {
+    const pas = { 'Toutes les semaines': 0.25, 'Tous les mois': 1, 'Tous les 2 mois': 2, 'Tous les 3 mois': 3, 'Tous les 6 mois': 6, 'Tous les ans': 12 }[res.rythme];
+    if (pas) res.nombre = String(Math.max(1, Math.round(res.dureeMois / pas)));
+  }
+  res.trouve = !!(res.intitule && (res.rythme || res.nombre));
+  if (res.intitule && !res.rythme && !res.nombre) { res.rythme = 'Une seule fois'; res.nombre = '1'; res.trouve = true; }
+  return res;
 }

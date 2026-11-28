@@ -24,6 +24,25 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Traitements arrivés en fin d'ordonnance (version 19)
+
+- Quand la durée d'une ordonnance est passée (ex. « pendant 6 mois »), le médicament n'est plus « en cours ». Il apparaît alors dans « Terminés récemment » (Mes médicaments) et dans « À surveiller » sur l'accueil.
+- « Je le prends toujours » le remet dans la liste jusqu'à la prochaine ordonnance ; à l'import de la nouvelle ordonnance, l'ancien traitement s'arrête automatiquement la veille.
+- « Je l'ai arrêté » le retire de cette liste.
+
+## Résultats sur la fiche de l'ordonnance (version 18)
+
+- La fiche d'une ordonnance affiche, juste sous le prescripteur, « Résultats des examens » : chaque examen relié, avec ses valeurs hors référence (ou les premières valeurs) et un lien vers tous les résultats.
+- Les examens non reliés du même médecin, faits après l'ordonnance, sont proposés avec un bouton « Relier ».
+
+## Ordonnances d'examens à renouveler (version 17)
+
+- Une ordonnance peut prescrire des examens répétés (ex. une prise de sang par mois pendant un an). Sur la fiche de l'ordonnance, renseigne « Examens à faire », « Rythme » et « Nombre d'examens prévus » (ou « Ou jusqu'au »).
+- À la lecture d'une ordonnance, l'app repère les mentions comme « à renouveler 11 fois » (12 examens au total), « tous les mois pendant 1 an » ou « QSP 1 an » et pré-remplit ce suivi.
+- La fiche de l'ordonnance affiche « N réalisés sur M », la date du prochain examen et un bouton « Ajouter l'examen prévu ».
+- L'accueil affiche le prochain examen à faire, et le signale dans « À surveiller » s'il a plus de 7 jours de retard.
+- À l'import d'un compte rendu de laboratoire, l'ordonnance qui a encore des examens à faire est choisie d'office (« examen 5 sur 12 »).
+
 ## Fréquence des traitements (version 6)
 
 - Chaque traitement a une **fréquence** : tous les jours, une fois par semaine, une fois par mois, ou si besoin, avec un intervalle (« tous les 2 mois »).

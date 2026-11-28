@@ -251,3 +251,21 @@ body.consultation .edition{display:none!important}
 .med-texte .meta{color:var(--doux);font-size:14px;margin:0 0 2px}
 .ok-annonce{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);font-weight:600}
 .alerte-annonce{background:var(--alerte-fond);color:var(--alerte);font-weight:600}
+
+.suivi-bio p{margin:.3rem 0}
+.barre{height:.55rem;border-radius:1rem;background:color-mix(in srgb,currentColor 12%,transparent);overflow:hidden;margin:.5rem 0}
+.barre span{display:block;height:100%;background:var(--action);border-radius:1rem}
+
+.resultat-ordo{padding:0;overflow:hidden;margin-bottom:12px}
+.resultat-ordo .tete-res{display:flex;align-items:center;gap:10px;padding:14px 16px;color:inherit;text-decoration:none}
+.resultat-ordo .tete-res .texte{flex:1;display:flex;flex-direction:column}
+.resultat-ordo .tete-res small{color:var(--doux)}
+.resultat-ordo .lien-suite,.resultat-ordo>p{display:block;padding:10px 16px}
+table.resultats.compact{border-radius:0;font-size:14px}
+table.resultats.compact td{padding:8px 16px}
+.btn.petit{min-height:36px;padding:6px 14px;font-size:14px}
+#resultats-ordo h3{font-size:14px;color:var(--doux);margin:14px 0 6px}
+
+.etiquette.discrete{background:var(--surface2);color:var(--doux)}
+.carte.med.fini{opacity:.95;border-left:4px solid var(--alerte)}
+.termines .actions{margin-top:8px;gap:8px}
