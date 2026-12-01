@@ -273,3 +273,10 @@ table.resultats.compact td{padding:8px 16px}
 button.lien{background:none;border:0;padding:0;color:var(--action);text-decoration:underline;font:inherit;cursor:pointer;min-height:0}
 .carte details summary{cursor:pointer;color:var(--action);margin:12px 0 6px}
 .carte h3{font-size:15px;margin:10px 0 4px}
+
+.choix-tri{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--surface2);margin:4px 0 18px}
+.choix-tri button{flex:1;border:0;background:none;padding:9px 6px;border-radius:9px;font:inherit;font-size:14px;font-weight:600;color:var(--doux);cursor:pointer}
+.choix-tri button.actif{background:var(--fond);color:var(--encre);box-shadow:0 1px 3px rgb(0 0 0 / .12)}
+.groupe>h2.etiquette-spe{display:inline-flex;align-items:center;gap:8px;background:var(--action);color:var(--action-txt);padding:5px 12px;border-radius:999px;font-size:14px;text-transform:none;letter-spacing:0;margin:8px 0 6px}
+h2.etiquette-spe .nb{background:rgb(255 255 255 / .25);border-radius:999px;padding:0 8px;font-size:12px}
+.sous-titre{margin:0 0 10px}

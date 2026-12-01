@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { extraireRenouvellement, lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '21';
+export const VERSION_APP = '23';
 const DATE_VERSION = '28/11/2026';
 
 const vue = $('#vue');
@@ -336,8 +336,31 @@ async function pageMesMedicaments() {
         <p class="meta">${esc([o ? `Ordonnance du ${dateFr(o.date)}` : '', o && M[o.medecinId] ? M[o.medecinId].nom : '', t.fin ? `jusqu’au ${dateFr(t.fin)}` : 'au long cours'].filter(Boolean).join(' · '))}</p>
       </div></article>`;
   };
-  const groupes = MOMENTS.filter(mo => mo.v !== 'besoin').map(mo => ({ ...mo, items: enCours.filter(t => (t.frequence || 'jour') !== 'besoin' && momentsDe(t).includes(mo.v)) })).filter(g => g.items.length);
-  const besoin = enCours.filter(t => t.frequence === 'besoin');
+  const tri = (await db.reglage('triMedicaments')) || 'specialite';
+  const rangMoment = t => t.frequence === 'besoin' ? 99 : Math.min(99, ...momentsDe(t).map(v => MOMENTS.findIndex(x => x.v === v)).filter(i => i >= 0));
+  const nomMed = t => (MED[t.medicamentId]?.nom || '').toLowerCase();
+  let groupes, besoin = [];
+  if (tri === 'moment') {
+    groupes = MOMENTS.filter(mo => mo.v !== 'besoin').map(mo => ({ l: mo.l, items: enCours.filter(t => (t.frequence || 'jour') !== 'besoin' && momentsDe(t).includes(mo.v)) })).filter(g => g.items.length);
+    besoin = enCours.filter(t => t.frequence === 'besoin');
+  } else {
+    // Regroupement par spécialité du médecin qui a prescrit (via l'ordonnance)
+    const parSpe = new Map();
+    for (const t of enCours) {
+      const o = O[t.ordonnanceId], med = o && M[o.medecinId];
+      const cle = med ? (med.specialite || '').trim() || med.nom || 'Médecin' : 'Sans ordonnance';
+      if (!parSpe.has(cle)) parSpe.set(cle, { l: cle, medecins: new Set(), items: [] });
+      const g = parSpe.get(cle);
+      if (med && med.specialite) g.medecins.add(med.nom);
+      g.items.push(t);
+    }
+    groupes = [...parSpe.values()].sort((a, b) => (a.l === 'Sans ordonnance') - (b.l === 'Sans ordonnance') || a.l.localeCompare(b.l, 'fr'));
+    for (const g of groupes) {
+      g.l = g.l.charAt(0).toUpperCase() + g.l.slice(1);
+      g.sous = [...g.medecins].join(', ');
+      g.items.sort((a, b) => rangMoment(a) - rangMoment(b) || nomMed(a).localeCompare(nomMed(b), 'fr'));
+    }
+  }
   const finis = terminesRecemment(d.traitements, MED, jour);
   vue.innerHTML = `${entete('Mes médicaments', { retour: '#/' })}
     ${finis.length ? `<section class="groupe termines"><h2>Terminés récemment (${finis.length})</h2>
@@ -349,10 +372,14 @@ async function pageMesMedicaments() {
         <div class="actions gauche edition"><button class="btn petit" data-continuer="${esc(t.id)}">Je le prends toujours</button><button class="btn secondaire petit" data-arreter="${esc(t.id)}">Je l’ai arrêté</button></div>
       </div></article>`).join('')}</section>` : ''}
     ${enCours.length ? '' : `<section class="vide-etat">${ico('pilule', 'grand')}<h2>Aucun traitement en cours</h2><a class="btn edition" href="#/modifier/ordonnances/nouveau">Ajouter une ordonnance</a></section>`}
-    ${groupes.map(g => `<section class="groupe"><h2>${esc(g.l)}</h2>${g.items.map(carte).join('')}</section>`).join('')}
+    ${enCours.length ? `<div class="choix-tri" role="group" aria-label="Regrouper les médicaments">
+      <button class="${tri === 'specialite' ? 'actif' : ''}" data-tri="specialite">Par médecin</button>
+      <button class="${tri === 'moment' ? 'actif' : ''}" data-tri="moment">Par moment de la journée</button></div>` : ''}
+    ${groupes.map(g => `<section class="groupe"><h2 class="etiquette-spe">${esc(g.l)} <span class="nb">${g.items.length}</span></h2>${g.sous ? `<p class="discret sous-titre">${esc(g.sous)}</p>` : ''}${g.items.map(carte).join('')}</section>`).join('')}
     ${besoin.length ? `<section class="groupe"><h2>Si besoin</h2>${besoin.map(carte).join('')}</section>` : ''}
     <p class="discret centre"><a href="#/liste/traitements">Tous les traitements, y compris terminés</a></p>`;
   brancherTermines(pageMesMedicaments);
+  $$('[data-tri]').forEach(b => b.addEventListener('click', async () => { await db.definirReglage('triMedicaments', b.dataset.tri); pageMesMedicaments(); }));
 }
 
 function brancherTermines(recharger) {

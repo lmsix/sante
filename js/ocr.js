@@ -318,20 +318,31 @@ export function extraireEntete(lignesBrutes, complet = null) {
   res.adresse = [rue, cp].filter(Boolean).join('\n');
   const r = texte.match(/\b(10\d{9})\b/);
   if (r) res.rpps = r[1];
-  const d = texte.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texte.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/)
-    || texteComplet.match(/\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/i) || texteComplet.match(/,\s*(\d{2})\/(\d{2})\/(20\d{2})\b/);
-  if (d) {
-    const iso = `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}`;
-    if (!isNaN(new Date(iso + 'T12:00:00'))) { res.date = iso; res.dateSure = true; }
-  }
-  if (!res.date) {
-    // « le mercredi 2 septembre 2026 »
-    const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
-    const sa = x => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const dl = sa(texte).match(/\ble\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*(\d{1,2})(?:er)?\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\s+(\d{4})/)
-      || sa(texteComplet).match(/\ble\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*(\d{1,2})(?:er)?\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\s+(\d{4})/);
-    if (dl) { res.date = `${dl[3]}-${String(MOIS.indexOf(dl[2]) + 1).padStart(2, '0')}-${dl[1].padStart(2, '0')}`; res.dateSure = true; }
-  }
+  // Date de l'ordonnance : on écarte la date de naissance du patient (« né le 12/03/1965 », « DDN »)
+  // et toute date trop ancienne ou dans le futur pour être celle d'une ordonnance.
+  const anMin = new Date().getFullYear() - 5, anMax = new Date().getFullYear() + 1;
+  const RE_NAISS = /(n[ée]e?|n[ée]\s*\(e\)|naissance|naiss\.?|ddn|d\.d\.n\.?|age|âge)\s*:?\s*(le)?\s*$/i;
+  const valide = (src, index, iso) => {
+    const an = +iso.slice(0, 4);
+    if (an < anMin || an > anMax || isNaN(new Date(iso + 'T12:00:00'))) return false;
+    return !RE_NAISS.test(src.slice(Math.max(0, index - 30), index));
+  };
+  const chercher = (src, re, conv) => {
+    for (const x of src.matchAll(re)) { const iso = conv(x); if (valide(src, x.index, iso)) return iso; }
+    return '';
+  };
+  const num = x => `${x[3]}-${x[2].padStart(2, '0')}-${x[1].padStart(2, '0')}`;
+  const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+  const sa = x => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const RE_LONG = /\ble\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*(\d{1,2})(?:er)?\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\s+(\d{4})/g;
+  const lng = x => `${x[3]}-${String(MOIS.indexOf(x[2]) + 1).padStart(2, '0')}-${x[1].padStart(2, '0')}`;
+  const trouve = chercher(texte, /\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/gi, num)
+    || chercher(sa(texte), RE_LONG, lng)
+    || chercher(texte, /\b(\d{2})\/(\d{2})\/(20\d{2})\b/g, num)
+    || chercher(texteComplet, /\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/gi, num)
+    || chercher(sa(texteComplet), RE_LONG, lng)
+    || chercher(texteComplet, /,\s*(\d{2})\/(\d{2})\/(20\d{2})\b/g, num);
+  if (trouve) { res.date = trouve; res.dateSure = true; }
   if (!res.date) {
     // Dernier recours (date sous un tampon) : la plus ancienne date récente du document, à vérifier
     const aujourdhuiIso = new Date().toISOString().slice(0, 10);

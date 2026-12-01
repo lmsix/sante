@@ -24,6 +24,15 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Correctif date d'ordonnance (version 23)
+
+- La lecture d'une ordonnance ne prend plus la date de naissance du patient (« né le… », « date de naissance », « DDN ») pour la date de l'ordonnance, ni une date de plus de 5 ans.
+
+## Médicaments groupés par médecin (version 22)
+
+- « Mes médicaments » regroupe les traitements en cours par spécialité du médecin prescripteur (Cardiologue, Endocrinologue…), avec le nom du médecin sous l'étiquette. Les médicaments sans ordonnance sont dans « Sans ordonnance ».
+- Un sélecteur en haut permet de revenir au classement « Par moment de la journée » ; le choix est retenu.
+
 ## Correctif (version 21)
 
 - La visionneuse des documents (ordonnances, comptes rendus) affiche de nouveau ses boutons Fermer et Ouvrir ; ils étaient écrasés depuis la version 17.
