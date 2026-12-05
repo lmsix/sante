@@ -283,3 +283,7 @@ h2.etiquette-spe .nb{background:rgb(255 255 255 / .25);border-radius:999px;paddi
 
 .emplacement{display:flex;align-items:center;gap:8px;background:var(--surface2);padding:10px 12px;border-radius:10px;word-break:break-word}
 .emplacement svg{flex:none;width:18px;height:18px}
+
+.bandeau.alerte-annonce,.bandeau.remplace{display:block;padding:12px 14px;border-radius:12px;margin:0 0 12px}
+.bandeau.alerte-annonce p{margin:0 0 10px}
+.bandeau.remplace{background:var(--surface2);color:var(--doux)}

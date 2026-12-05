@@ -24,6 +24,11 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Nouvelle ordonnance du même médecin (version 25)
+
+- Quand une ordonnance est lue et que le même médecin avait une ordonnance plus ancienne dont des médicaments sont encore en cours, l'app demande si la nouvelle la remplace. Si oui, les anciens médicaments s'arrêtent la veille de la nouvelle ordonnance.
+- Pour les ordonnances déjà enregistrées : un bandeau sur la fiche de l'ordonnance (ancienne ou nouvelle) propose « Cette ordonnance remplace la précédente ». L'ancienne affiche ensuite « Remplacée par l'ordonnance du… ».
+
 ## Dossier des sauvegardes (version 24)
 
 - Sur le PC, la sauvegarde s'enregistre directement dans un dossier choisi une fois (« Choisir le dossier » ou à la première sauvegarde), sous le nom dossier-sante-AAAA-MM-JJ.mds. Le nom du dossier est affiché ; « Changer de dossier » permet d'en prendre un autre.
