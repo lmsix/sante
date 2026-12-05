@@ -2,12 +2,12 @@ import * as db from './db.js';
 import { SCHEMAS, MOMENTS, FREQUENCES, CHAMPS_URGENCE, ANALYSES } from './schemas.js';
 import { lireCompteRendu } from './labo.js';
 import { $, $$, esc, aujourdhui, ajouterJours, dateFr, joursEntre, nombre, titreCase, compresserImage, urlBlob, oublierUrl, toast, confirmer, demander } from './outils.js';
-import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi } from './sauvegarde.js';
+import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi, dossierPossible, obtenirDossierSauvegarde, ecrireDansDossier } from './sauvegarde.js';
 import { extraireRenouvellement, lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '23';
-const DATE_VERSION = '28/11/2026';
+export const VERSION_APP = '25';
+const DATE_VERSION = '05/12/2026';
 
 const vue = $('#vue');
 
@@ -126,6 +126,29 @@ function memeMedicament(a, b, MED) {
   const na = n(a.medicamentId);
   return na.length >= 4 && na === n(b.medicamentId);
 }
+// Ordonnances d'un même médecin : la plus récente remplace les précédentes
+function ordonnancesRemplacees(o, ordonnances, traitements) {
+  if (!o || !o.medecinId || !o.date) return { ordos: [], ts: [] };
+  const ordos = ordonnances.filter(x => x.id !== o.id && !x.brouillon && x.medecinId === o.medecinId && x.date && x.date < o.date);
+  const ids = new Set(ordos.map(x => x.id));
+  const ts = traitements.filter(t => ids.has(t.ordonnanceId) && !t.arrete && traitementActif(t, o.date));
+  const avecTs = new Set(ts.map(t => t.ordonnanceId));
+  return { ordos: ordos.filter(x => avecTs.has(x.id)).sort((a, b) => a.date.localeCompare(b.date)), ts };
+}
+async function remplacerOrdonnances(nouvelle, ts) {
+  const veille = ajouterJours(nouvelle.date, -1);
+  const ordIds = new Set();
+  for (const t of ts) {
+    t.finPrevue = t.finPrevue || t.fin || '';
+    t.fin = veille < (t.debut || '') ? t.debut : veille;
+    t.vuTermine = true; t.remplacePar = nouvelle.id;
+    await db.enregistrer('traitements', t);
+    ordIds.add(t.ordonnanceId);
+  }
+  for (const id of ordIds) { const o = await db.lire('ordonnances', id); if (o) { o.remplaceePar = nouvelle.id; await db.enregistrer('ordonnances', o); } }
+}
+const listeDates = ordos => ordos.map(x => dateFr(x.date)).join(', ');
+
 // Traitements terminés depuis peu (60 jours) et qu'aucun traitement en cours ne remplace
 function terminesRecemment(traitements, MED, jour = aujourdhui()) {
   const actifs = traitements.filter(t => traitementActif(t, jour));
@@ -628,7 +651,16 @@ async function pageVoir(type, id) {
   } else if (type === 'ordonnances') {
     const ts = d.traitements.filter(t => t.ordonnanceId === id);
     titre = `Ordonnance du ${dateFr(o.date)}`;
-    corps = `<section class="carte"><dl>${ligneInfo('Prescripteur', lien('medecins', M[o.medecinId]))}${ligneInfo('Objet', esc(o.objet))}
+    const rem = ordonnancesRemplacees(o, d.ordonnances, d.traitements);
+    const actifsIci = ts.filter(t => traitementActif(t) && !t.arrete);
+    const plusRecente = actifsIci.length && o.medecinId ? d.ordonnances.filter(x => x.id !== id && !x.brouillon && x.medecinId === o.medecinId && x.date > o.date && d.traitements.some(t => t.ordonnanceId === x.id)).sort((a, b) => a.date.localeCompare(b.date))[0] : null;
+    const remplacante = o.remplaceePar && O[o.remplaceePar];
+    const bandeaux = (remplacante ? `<aside class="bandeau remplace">Remplacée par l’<a href="#/voir/ordonnances/${esc(remplacante.id)}">ordonnance du ${esc(dateFr(remplacante.date))}</a> : ses médicaments ne sont plus dans ta liste.</aside>` : '')
+      + (rem.ts.length ? `<aside class="bandeau alerte-annonce edition"><p>L’ordonnance du ${esc(listeDates(rem.ordos))} du même médecin a encore <b>${rem.ts.length} médicament${rem.ts.length > 1 ? 's' : ''} en cours</b>. Si celle-ci la remplace, ces médicaments s’arrêteront le ${esc(dateFr(ajouterJours(o.date, -1)))}.</p>
+          <button class="btn petit" data-remplacer="${esc(id)}">Cette ordonnance remplace la précédente</button></aside>` : '')
+      + (!rem.ts.length && plusRecente && !remplacante ? `<aside class="bandeau alerte-annonce edition"><p>Le même médecin a fait une ordonnance plus récente, le <a href="#/voir/ordonnances/${esc(plusRecente.id)}">${esc(dateFr(plusRecente.date))}</a>. Les ${actifsIci.length} médicament${actifsIci.length > 1 ? 's' : ''} de celle-ci sont toujours comptés comme en cours.</p>
+          <button class="btn petit" data-remplacer="${esc(plusRecente.id)}">L’ordonnance du ${esc(dateFr(plusRecente.date))} remplace celle-ci</button></aside>` : '');
+    corps = `${bandeaux}<section class="carte"><dl>${ligneInfo('Prescripteur', lien('medecins', M[o.medecinId]))}${ligneInfo('Objet', esc(o.objet))}
       ${ligneInfo('Valable jusqu’au', esc(dateFr(o.validite)))}${ligneInfo('Renouvelable', o.renouvelable ? 'Oui' : '')}${ligneInfo('Examens prescrits', esc(o.bioIntitule))}${ligneInfo('Jusqu’au', o.bioFin ? esc(dateFr(o.bioFin)) : '')}${ligneInfo('Notes', esc(o.notes).replace(/\n/g, '<br>'))}</dl></section>
       ${(() => {
         const exs = d.examens.filter(e => e.ordonnanceId === id && !e.brouillon).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -650,7 +682,7 @@ async function pageVoir(type, id) {
           ${suggestions.length ? `<div class="edition"><h3>Examens qui viennent peut-être de cette ordonnance</h3><ul class="liste">${suggestions.map(e => `<li><div class="item"><span class="texte"><strong>${esc(e.intitule || e.type)}</strong><small>${esc([dateFr(e.date), C[e.centreId]?.nom, M[e.prescripteurId]?.nom].filter(Boolean).join(' · '))}</small></span><button class="btn secondaire petit" data-relier="${esc(e.id)}">Relier</button></div></li>`).join('')}</ul></div>` : ''}
           <a class="btn secondaire edition" href="#/modifier/examens/nouveau?ordonnanceId=${esc(id)}&prescripteurId=${esc(o.medecinId || '')}&date=${esc(aujourdhui())}">${ico('ajouter')} Ajouter un examen lié</a></section>`;
       })()}
-      <section class="groupe"><h2>Médicaments prescrits (${ts.length})</h2><ul class="liste">${ts.map(t => `<li><a class="item" href="#/voir/traitements/${esc(t.id)}"><span class="vignette">${ico('pilule')}</span><span class="texte"><strong>${esc(libelle('medicaments', MED[t.medicamentId]))}</strong><small>${esc(t.posologie || '')}</small></span>${traitementActif(t) ? '<span class="etiquette">En cours</span>' : t.arrete ? '<span class="etiquette discrete">Arrêté</span>' : t.fin && t.fin < aujourdhui() ? `<span class="etiquette discrete">Terminé le ${esc(dateFr(t.fin))}</span>` : ''}</a></li>`).join('') || '<li class="discret">Aucun pour l’instant. Ajoute une photo de l’ordonnance pour laisser l’app les lire.</li>'}</ul>
+      <section class="groupe"><h2>Médicaments prescrits (${ts.length})</h2><ul class="liste">${ts.map(t => `<li><a class="item" href="#/voir/traitements/${esc(t.id)}"><span class="vignette">${ico('pilule')}</span><span class="texte"><strong>${esc(libelle('medicaments', MED[t.medicamentId]))}</strong><small>${esc(t.posologie || '')}</small></span>${traitementActif(t) ? '<span class="etiquette">En cours</span>' : t.arrete ? '<span class="etiquette discrete">Arrêté</span>' : t.remplacePar ? `<span class="etiquette discrete">Remplacé le ${esc(dateFr(ajouterJours(t.fin, 1)))}</span>` : t.fin && t.fin < aujourdhui() ? `<span class="etiquette discrete">Terminé le ${esc(dateFr(t.fin))}</span>` : ''}</a></li>`).join('') || '<li class="discret">Aucun pour l’instant. Ajoute une photo de l’ordonnance pour laisser l’app les lire.</li>'}</ul>
       <div class="actions gauche edition"><a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(id)}&debut=${esc(o.date)}">${ico('ajouter')} Ajouter un médicament</a>
       <a class="btn secondaire" href="#/lecture/${esc(id)}/texte">${ico('lire')} Coller le texte de l’ordonnance</a></div></section>
       ${(() => {
@@ -705,6 +737,15 @@ async function pageVoir(type, id) {
   const retour = type === 'traitements' && o.ordonnanceId ? `#/voir/ordonnances/${o.ordonnanceId}` : `#/liste/${type}`;
   vue.innerHTML = `${entete(titre, { retour, action: { href: `#/modifier/${type}/${id}`, label: 'Modifier', icone: 'modifier' } })}${corps}`;
   brancherDocuments(recharger);
+  $$('[data-remplacer]').forEach(b => b.addEventListener('click', async () => {
+    const nouvelle = await db.lire('ordonnances', b.dataset.remplacer);
+    const rem = ordonnancesRemplacees(nouvelle, await db.tous('ordonnances'), await db.tous('traitements'));
+    if (!rem.ts.length) return;
+    if (!(await confirmer(`Arrêter les ${rem.ts.length} médicament${rem.ts.length > 1 ? 's' : ''} de l’ordonnance du ${listeDates(rem.ordos)} au ${dateFr(ajouterJours(nouvelle.date, -1))} ? Seuls ceux de l’ordonnance du ${dateFr(nouvelle.date)} resteront dans ta liste.`, 'Oui, arrêter'))) return;
+    await remplacerOrdonnances(nouvelle, rem.ts);
+    toast('L’ancienne ordonnance est remplacée');
+    recharger();
+  }));
   $$('[data-relier]').forEach(b => b.addEventListener('click', async () => {
     const e = await db.lire('examens', b.dataset.relier);
     if (!e) return;
@@ -1129,6 +1170,11 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
       n++;
     }
     if (!n) { toast('En-tête enregistré, aucun médicament coché'); aller(`#/voir/ordonnances/${ordonnanceId}`); return; }
+    const ordFinal = await db.lire('ordonnances', ordonnanceId);
+    const rem = ordonnancesRemplacees(ordFinal, await db.tous('ordonnances'), (await db.tous('traitements')).filter(t => t.ordonnanceId !== ordonnanceId));
+    if (rem.ts.length && await confirmer(`Le même médecin t’avait déjà prescrit ${rem.ts.length} médicament${rem.ts.length > 1 ? 's' : ''} encore en cours (ordonnance du ${listeDates(rem.ordos)}). Cette nouvelle ordonnance la remplace-t-elle ? Si oui, ces médicaments s’arrêtent le ${dateFr(ajouterJours(ordFinal.date, -1))} et seuls ceux de la nouvelle ordonnance restent dans ta liste.`, 'Oui, elle la remplace')) {
+      await remplacerOrdonnances(ordFinal, rem.ts);
+    }
     toast(`${n} traitement${n > 1 ? 's' : ''} créé${n > 1 ? 's' : ''}`);
     aller(`#/voir/ordonnances/${ordonnanceId}`);
   };
@@ -1393,6 +1439,7 @@ async function pageSauvegarde() {
   const publieLe = await db.reglage('publieLe');
   const poignee = await db.reglage('fichierPublication');
   const lienDbx = await db.reglage('lienDropbox');
+  const dossierSauv = await db.reglage('dossierSauvegarde');
   vue.innerHTML = `${entete(consultation ? 'Mise à jour et réglages' : 'Publication et réglages', { retour: '#/plus' })}
     ${consultation ? `<section class="carte"><h2>Mettre à jour depuis le PC</h2>
       <p>${publieLe ? `Données actuelles : publication du PC du <b>${esc(dateFr(publieLe))}</b>.` : 'Aucune donnée reçue du PC pour l’instant.'}</p>
@@ -1409,14 +1456,16 @@ async function pageSauvegarde() {
       <p>${publieLe ? `Dernière publication le <b>${esc(dateFr(publieLe))}</b>.` : 'Jamais publié.'}${poignee && poignee.name ? ` Fichier : <b>${esc(poignee.name)}</b>.` : ''}</p>
       <p class="discret">Crée un fichier chiffré avec toutes tes fiches, à enregistrer dans ton dossier Dropbox. Sur l’iPhone, l’app le relit avec « Mettre à jour ». La première fois, choisis l’emplacement dans Dropbox : l’app le retient pour les fois suivantes, et le lien Dropbox de l’iPhone reste valable à chaque nouvelle publication.</p>
       <div class="actions gauche"><button class="btn" id="publier">${ico('sauvegarde')} Publier maintenant</button>
-      ${poignee ? '<button class="btn secondaire" id="changer-fichier">Changer d’emplacement</button>' : ''}</div></section>`}
+      ${window.showSaveFilePicker ? `<button class="btn secondaire" id="changer-fichier">${poignee ? 'Changer d’emplacement' : 'Choisir l’emplacement'}</button>` : ''}</div></section>`}
     <section class="carte"><h2>Cet appareil</h2>
       <p class="discret">${consultation ? 'Mode <b>consultation</b> : les données viennent du PC, la saisie est masquée.' : 'Mode <b>saisie</b> : c’est ici que tu crées et modifies les fiches.'}</p>
       <button class="btn secondaire" id="changer-role">${consultation ? 'Passer en mode saisie' : 'Passer en mode consultation'}</button></section>
     <section class="carte edition"><h2>Sauvegarde chiffrée</h2>
       <p>${derniere ? `Dernière sauvegarde le <b>${esc(dateFr(derniere))}</b>.` : 'Aucune sauvegarde pour l’instant.'}</p>
-      <p class="discret">Le fichier contient toutes tes fiches, photos et PDF, chiffrés avec ton mot de passe (AES-256). Dans la feuille de partage, choisis « Enregistrer dans Fichiers », puis ton dossier Dropbox. <b>Sans le mot de passe, personne ne peut relire la sauvegarde, pas même toi : note-le en lieu sûr.</b></p>
-      <button class="btn" id="sauver">${ico('sauvegarde')} Créer une sauvegarde</button></section>
+      ${dossierPossible() ? `<p class="emplacement">${ico('sauvegarde')} ${dossierSauv && dossierSauv.name ? `Dossier des sauvegardes : <b>${esc(dossierSauv.name)}</b>` : 'Aucun dossier choisi : il te sera demandé à la première sauvegarde.'}</p>` : ''}
+      <p class="discret">Le fichier <b>dossier-sante-AAAA-MM-JJ.mds</b> contient toutes tes fiches, photos et PDF, chiffrés avec ton mot de passe (AES-256). ${dossierPossible() ? 'Choisis de préférence un dossier hors du PC (Dropbox, clé USB, disque externe), différent de celui de la publication.' : 'Dans la feuille de partage, choisis « Enregistrer dans Fichiers », puis ton dossier Dropbox.'} <b>Sans le mot de passe, personne ne peut relire la sauvegarde, pas même toi : note-le en lieu sûr.</b></p>
+      <div class="actions gauche"><button class="btn" id="sauver">${ico('sauvegarde')} Créer une sauvegarde</button>
+      ${dossierPossible() ? `<button class="btn secondaire" id="changer-dossier">${dossierSauv ? 'Changer de dossier' : 'Choisir le dossier'}</button>` : ''}</div></section>
     <section class="carte"><h2>Restaurer une sauvegarde</h2>
       <p class="discret">Remplace toutes les données de cet appareil par celles de la sauvegarde. À utiliser sur un nouveau téléphone.</p>
       <label class="btn secondaire">Choisir le fichier de sauvegarde<input type="file" id="restaurer" hidden></label></section>
@@ -1454,7 +1503,19 @@ async function pageSauvegarde() {
     } catch (e) { toast('Échec : ' + e.message); }
   };
   const bc = $('#changer-fichier');
-  if (bc) bc.onclick = async () => { await oublierFichierChoisi(); toast('L’emplacement sera redemandé à la prochaine publication'); pageSauvegarde(); };
+  if (bc) bc.onclick = async () => {
+    try {
+      const p = await window.showSaveFilePicker({ suggestedName: 'dossier-sante-iphone.mds', types: [{ description: 'Publication Mon dossier santé', accept: { 'application/octet-stream': ['.mds'] } }] });
+      await db.definirReglage('fichierPublication', p);
+      toast(`Les publications iront dans ${p.name}`);
+      pageSauvegarde();
+    } catch (e) { if (e.name !== 'AbortError') toast('Échec : ' + e.message); }
+  };
+  const bcd = $('#changer-dossier');
+  if (bcd) bcd.onclick = async () => {
+    const d = await obtenirDossierSauvegarde(true);
+    if (d && d !== 'annule') { toast(`Les sauvegardes iront dans le dossier ${d.name}`); pageSauvegarde(); }
+  };
   $('#changer-role').onclick = async () => {
     if (!consultation && !(await confirmer('Passer cet appareil en mode consultation ? La saisie sera masquée, et « Mettre à jour » remplacera les fiches par celles du PC.', 'Passer en consultation'))) return;
     await db.definirReglage('role', consultation ? 'principal' : 'consultation');
@@ -1497,6 +1558,9 @@ async function pageSauvegarde() {
 
   const bsv = $('#sauver');
   if (bsv) bsv.onclick = async () => {
+    // PC : on obtient le dossier (et l'autorisation d'écrire) pendant le clic, avant le mot de passe
+    const dossier = await obtenirDossierSauvegarde();
+    if (dossier === 'annule') return;
     const r = await demander('Mot de passe de la sauvegarde', [{ nom: 'mdp', libelle: 'Mot de passe (8 caractères minimum)', type: 'password', requis: true }, { nom: 'mdp2', libelle: 'Confirmer le mot de passe', type: 'password', requis: true }], 'Chiffrer et enregistrer');
     if (!r) return;
     if (r.mdp.length < 8) { toast('Mot de passe trop court'); return; }
@@ -1504,6 +1568,13 @@ async function pageSauvegarde() {
     toast('Chiffrement en cours…');
     try {
       const fichier = await creerSauvegarde(r.mdp);
+      if (dossier) {
+        await ecrireDansDossier(dossier, fichier);
+        await db.definirReglage('derniereSauvegarde', new Date().toISOString());
+        toast(`Sauvegarde enregistrée : ${dossier.name}\\${fichier.name}`);
+        pageSauvegarde();
+        return;
+      }
       // iOS exige un toucher récent pour ouvrir la feuille de partage : on propose un bouton dédié.
       const d = $('#dialogue');
       d.innerHTML = `<form method="dialog" class="boite"><h3>Sauvegarde prête</h3><p>${esc(fichier.name)} · ${(fichier.size / 1048576).toFixed(1)} Mo</p>

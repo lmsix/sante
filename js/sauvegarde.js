@@ -68,7 +68,9 @@ export async function importerPublication(fichier, motDePasse) {
 async function rassembler(format, magasins) {
   const contenu = { format, version: 1, creeLe: new Date().toISOString(), magasins: {} };
   for (const m of magasins) {
-    const objets = await tous(m);
+    let objets = await tous(m);
+    // les emplacements de fichiers mémorisés (poignées) sont propres à ce PC : on ne les sauvegarde pas
+    if (m === 'reglages' && typeof FileSystemHandle !== 'undefined') objets = objets.filter(o => !(o.valeur instanceof FileSystemHandle));
     if (m === 'documents') {
       for (const d of objets) { if (d.blob) { d.blob = await blobVersBase64(d.blob); } }
     }
@@ -161,3 +163,24 @@ export async function ecrirePoignee(poignee, fichier) {
 }
 
 export async function oublierFichierChoisi() { await definirReglage('fichierPublication', null); }
+
+// PC : dossier des sauvegardes, choisi une fois et mémorisé. Chaque sauvegarde y crée un fichier daté.
+export const dossierPossible = () => typeof window.showDirectoryPicker === 'function';
+export async function obtenirDossierSauvegarde(changer = false) {
+  if (!dossierPossible()) return null;
+  let dossier = changer ? null : await reglage('dossierSauvegarde');
+  if (dossier && typeof dossier.requestPermission === 'function') {
+    try {
+      if ((await dossier.requestPermission({ mode: 'readwrite' })) === 'granted') return dossier;
+    } catch (e) { /* on redemande le dossier */ }
+  }
+  try {
+    dossier = await window.showDirectoryPicker({ id: 'sauvegardes-sante', mode: 'readwrite', startIn: 'documents' });
+  } catch (e) { return e.name === 'AbortError' ? 'annule' : null; }
+  await definirReglage('dossierSauvegarde', dossier);
+  return dossier;
+}
+export async function ecrireDansDossier(dossier, fichier) {
+  const f = await dossier.getFileHandle(fichier.name, { create: true });
+  await ecrirePoignee(f, fichier);
+}
