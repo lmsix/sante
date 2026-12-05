@@ -150,7 +150,7 @@ export async function obtenirPoignee(nomSuggere) {
     } catch (e) { /* on redemande un emplacement */ }
   }
   try {
-    poignee = await window.showSaveFilePicker({ suggestedName: nomSuggere, types: [{ description: 'Publication Mon dossier santé', accept: { 'application/octet-stream': ['.mds'] } }] });
+    poignee = await window.showSaveFilePicker({ suggestedName: nomSuggere, types: [{ description: 'Publication Mon dossier santé', accept: { 'application/x-mon-dossier-sante': ['.mds'] } }] });
   } catch (e) { return e.name === 'AbortError' ? 'annule' : null; }
   await definirReglage('fichierPublication', poignee);
   return poignee;
@@ -171,18 +171,21 @@ export async function oublierFichierChoisi() { await definirReglage('fichierPubl
 
 // PC : dossier des sauvegardes, choisi une fois et mémorisé. Chaque sauvegarde y crée un fichier daté.
 export const dossierPossible = () => typeof window.showDirectoryPicker === 'function';
-export async function obtenirDossierSauvegarde(changer = false) {
+export const obtenirDossierSauvegarde = (changer = false) => obtenirDossier('dossierSauvegarde', 'sauvegardes-sante', changer);
+// PC : dossier de la publication pour l'iPhone (ex. Dropbox\Medical\Publication), choisi une fois ; on y écrit dossier-sante-iphone.mds
+export const obtenirDossierPublication = (changer = false) => obtenirDossier('dossierPublication', 'publication-sante', changer);
+async function obtenirDossier(cle, idSelecteur, changer) {
   if (!dossierPossible()) return null;
-  let dossier = changer ? null : await reglage('dossierSauvegarde');
+  let dossier = changer ? null : await reglage(cle);
   if (dossier && typeof dossier.requestPermission === 'function') {
     try {
       if ((await dossier.requestPermission({ mode: 'readwrite' })) === 'granted') return dossier;
     } catch (e) { /* on redemande le dossier */ }
   }
   try {
-    dossier = await window.showDirectoryPicker({ id: 'sauvegardes-sante', mode: 'readwrite', startIn: 'documents' });
+    dossier = await window.showDirectoryPicker({ id: idSelecteur, mode: 'readwrite', startIn: 'documents' });
   } catch (e) { return e.name === 'AbortError' ? 'annule' : null; }
-  await definirReglage('dossierSauvegarde', dossier);
+  await definirReglage(cle, dossier);
   return dossier;
 }
 export async function ecrireDansDossier(dossier, fichier) {
