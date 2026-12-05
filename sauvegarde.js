@@ -158,8 +158,13 @@ export async function obtenirPoignee(nomSuggere) {
 
 export async function ecrirePoignee(poignee, fichier) {
   const flux = await poignee.createWritable();
-  await flux.write(fichier);
+  try { await flux.write(fichier); } catch (e) { try { await flux.abort(); } catch (e2) { /* rien */ } throw e; }
   await flux.close();
+  // contrôle : le fichier sur le disque doit avoir la taille de ce qu'on a écrit
+  try {
+    const ecrit = await poignee.getFile();
+    if (ecrit.size !== fichier.size) throw new Error(`le fichier enregistré fait ${ecrit.size} octets au lieu de ${fichier.size}`);
+  } catch (e) { if (/octets/.test(e.message)) throw e; }
 }
 
 export async function oublierFichierChoisi() { await definirReglage('fichierPublication', null); }

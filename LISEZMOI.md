@@ -24,6 +24,11 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Publication contrôlée (version 30)
+
+- Après l'écriture de la publication (ou d'une sauvegarde), l'app vérifie que le fichier sur le disque a la bonne taille. Le message de réussite indique la taille.
+- En cas d'échec, une fenêtre affiche le message exact du navigateur et propose d'enregistrer la publication dans Téléchargements.
+
 ## Médicaments à plusieurs dosages et relecture (version 29)
 
 - Un médicament de ta liste n'est proposé que s'il a le même dosage que la ligne lue (Ozempic 0,25 mg n'est plus pris pour Ozempic 1 mg). « 0,50 » et « 0,5 » sont reconnus comme identiques ; le nombre de stylos ou de boîtes n'est plus pris pour un dosage.
