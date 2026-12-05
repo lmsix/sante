@@ -280,3 +280,6 @@ button.lien{background:none;border:0;padding:0;color:var(--action);text-decorati
 .groupe>h2.etiquette-spe{display:inline-flex;align-items:center;gap:8px;background:var(--action);color:var(--action-txt);padding:5px 12px;border-radius:999px;font-size:14px;text-transform:none;letter-spacing:0;margin:8px 0 6px}
 h2.etiquette-spe .nb{background:rgb(255 255 255 / .25);border-radius:999px;padding:0 8px;font-size:12px}
 .sous-titre{margin:0 0 10px}
+
+.emplacement{display:flex;align-items:center;gap:8px;background:var(--surface2);padding:10px 12px;border-radius:10px;word-break:break-word}
+.emplacement svg{flex:none;width:18px;height:18px}

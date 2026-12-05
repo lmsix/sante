@@ -24,6 +24,12 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Dossier des sauvegardes (version 24)
+
+- Sur le PC, la sauvegarde s'enregistre directement dans un dossier choisi une fois (« Choisir le dossier » ou à la première sauvegarde), sous le nom dossier-sante-AAAA-MM-JJ.mds. Le nom du dossier est affiché ; « Changer de dossier » permet d'en prendre un autre.
+- La publication affiche toujours son bouton « Choisir l'emplacement » ou « Changer d'emplacement ».
+- Les emplacements mémorisés ne sont plus inclus dans les sauvegardes (ils sont propres à chaque PC).
+
 ## Correctif date d'ordonnance (version 23)
 
 - La lecture d'une ordonnance ne prend plus la date de naissance du patient (« né le… », « date de naissance », « DDN ») pour la date de l'ordonnance, ni une date de plus de 5 ans.

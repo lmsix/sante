@@ -2,12 +2,12 @@ import * as db from './db.js';
 import { SCHEMAS, MOMENTS, FREQUENCES, CHAMPS_URGENCE, ANALYSES } from './schemas.js';
 import { lireCompteRendu } from './labo.js';
 import { $, $$, esc, aujourdhui, ajouterJours, dateFr, joursEntre, nombre, titreCase, compresserImage, urlBlob, oublierUrl, toast, confirmer, demander } from './outils.js';
-import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi } from './sauvegarde.js';
-import { lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
+import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi, dossierPossible, obtenirDossierSauvegarde, ecrireDansDossier } from './sauvegarde.js';
+import { extraireRenouvellement, lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '12';
-const DATE_VERSION = '27/11/2026';
+export const VERSION_APP = '24';
+const DATE_VERSION = '05/12/2026';
 
 const vue = $('#vue');
 
@@ -85,6 +85,55 @@ function momentsDe(t) {
   return m.length ? m : ['matin'];
 }
 
+// Examens prévus par une ordonnance (ex. un bilan sanguin par mois pendant un an)
+const PAS_BIO = { 'Une seule fois': null, 'Toutes les semaines': { j: 7 }, 'Tous les mois': { m: 1 }, 'Tous les 2 mois': { m: 2 }, 'Tous les 3 mois': { m: 3 }, 'Tous les 6 mois': { m: 6 }, 'Tous les ans': { m: 12 } };
+function datePlus(iso, pas, k) {
+  const d = new Date(iso + 'T12:00:00');
+  if (pas.m) { const jourMois = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + pas.m * k); d.setDate(Math.min(jourMois, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); }
+  else d.setDate(d.getDate() + pas.j * k);
+  return d.toISOString().slice(0, 10);
+}
+function typeBio(t) {
+  const n = db.normaliser(t || '');
+  return /radio/.test(n) ? 'Radiographie' : /echo|doppler/.test(n) ? 'Échographie' : /scanner/.test(n) ? 'Scanner' : /irm/.test(n) ? 'IRM' : /ecg|holter/.test(n) ? 'ECG' : /urin|ecbu/.test(n) ? 'Analyse d’urine' : 'Prise de sang';
+}
+function planBio(o, examens, jour = aujourdhui()) {
+  if (!o || !o.date || !(o.bioIntitule || o.bioRythme || o.bioNombre)) return null;
+  const pas = PAS_BIO[o.bioRythme || 'Une seule fois'] || null;
+  let total = parseInt(o.bioNombre, 10) || 0;
+  const dates = [];
+  if (!pas) total = total || 1;
+  const fin = o.bioFin || (!total ? (o.validite || datePlus(o.date, { m: 12 }, 1)) : '');
+  for (let k = 0; k < 120; k++) {
+    if (total && k >= total) break;
+    const dk = pas ? datePlus(o.date, pas, k) : o.date;
+    if (!total && dk > fin) break;
+    dates.push(dk);
+  }
+  total = dates.length;
+  const lies = examens.filter(e => e.ordonnanceId === o.id && !e.brouillon);
+  const faits = lies.filter(e => e.date && e.date <= jour).length;
+  const prevus = lies.filter(e => e.date > jour).length;
+  const prochaine = faits + prevus < total ? dates[faits + prevus] : '';
+  const retard = !!(prochaine && joursEntre(prochaine, jour) > 7);
+  return { intitule: o.bioIntitule || 'Examen prévu', rythme: o.bioRythme || 'Une seule fois', total, faits, prevus, dates, prochaine, retard, termine: faits >= total };
+}
+
+// Deux traitements portent-ils sur le même médicament ? (même fiche, ou même premier mot du nom)
+function memeMedicament(a, b, MED) {
+  if (a.medicamentId === b.medicamentId) return true;
+  const n = id => db.normaliser((MED[id]?.nom || '').split(/[\s/]/)[0]);
+  const na = n(a.medicamentId);
+  return na.length >= 4 && na === n(b.medicamentId);
+}
+// Traitements terminés depuis peu (60 jours) et qu'aucun traitement en cours ne remplace
+function terminesRecemment(traitements, MED, jour = aujourdhui()) {
+  const actifs = traitements.filter(t => traitementActif(t, jour));
+  return traitements.filter(t => !t.arrete && !t.vuTermine && t.fin && t.fin < jour && joursEntre(t.fin, jour) <= 60 && !actifs.some(a => memeMedicament(a, t, MED)))
+    .filter((t, i, tous) => !tous.slice(0, i).some(x => memeMedicament(x, t, MED) && x.fin >= t.fin))
+    .sort((a, b) => b.fin.localeCompare(a.fin));
+}
+
 function traitementActif(t, jour = aujourdhui()) {
   if (t.arrete) return false;
   if (t.debut && t.debut > jour) return false;
@@ -112,6 +161,7 @@ export function aller(hash) { location.hash = hash; }
 let consultation = false;
 let sessionMdp = ''; // mot de passe de publication, gardé en mémoire le temps de la session
 async function rendre() {
+  await abandonnerBrouillon(lireRoute().morceaux);
   consultation = (await db.reglage('role', 'principal')) === 'consultation';
   document.body.classList.toggle('consultation', consultation);
   const { morceaux, params } = lireRoute();
@@ -168,7 +218,10 @@ async function pageJour() {
 
   // Prochains rendez-vous et examens
   const rdv = d.rendezvous.filter(r => r.date >= jour).sort((a, b) => (a.date + (a.heure || '')).localeCompare(b.date + (b.heure || '')));
-  const exAVenir = d.examens.filter(e => e.date > jour).sort((a, b) => a.date.localeCompare(b.date));
+  const exAVenir = d.examens.filter(e => e.date > jour && !e.brouillon).map(e => ({ ...e }));
+  const plans = d.ordonnances.filter(o => !o.brouillon).map(o => ({ o, plan: planBio(o, d.examens, jour) })).filter(x => x.plan && x.plan.prochaine);
+  for (const { o, plan } of plans) if (!plan.retard) exAVenir.push({ du: true, ordId: o.id, date: plan.prochaine < jour ? jour : plan.prochaine, intitule: plan.intitule, rang: `${plan.faits + plan.prevus + 1}/${plan.total}`, medecin: M[o.medecinId]?.nom });
+  exAVenir.sort((a, b) => a.date.localeCompare(b.date));
   const quand = (date, heure) => {
     const j = joursEntre(jour, date);
     const rel = j === 0 ? 'aujourd’hui' : j === 1 ? 'demain' : `dans ${j} jours`;
@@ -190,6 +243,12 @@ async function pageJour() {
       if (j <= 30) alertes.push({ cls: j <= 7 ? 'fort' : '', txt: `${libelle('medicaments', parId(d.medicaments)[t.medicamentId]) || 'Traitement'} : fin prévue le ${dateFr(t.fin)}, ordonnance à renouveler`, href: `#/voir/traitements/${t.id}` });
     }
   }
+  const finis = terminesRecemment(d.traitements, parId(d.medicaments), jour);
+  if (finis.length) {
+    const un = finis.length === 1;
+    alertes.push({ cls: 'fort', txt: un ? `${libelle('medicaments', parId(d.medicaments)[finis[0].medicamentId])} : la durée de l’ordonnance s’est terminée le ${dateFr(finis[0].fin)}. Tu le prends toujours ?`
+      : `${finis.length} traitements ont atteint la fin de leur ordonnance (le ${dateFr(finis[finis.length - 1].fin)}${finis[0].fin !== finis[finis.length - 1].fin ? ' et après' : ''}). Tu les prends toujours ?`, href: '#/mes-medicaments' });
+  }
   for (const v of d.vaccins) {
     if (!v.prochainRappel) continue;
     const plusRecent = d.vaccins.filter(x => x.vaccin === v.vaccin).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0];
@@ -197,6 +256,7 @@ async function pageJour() {
     const j = joursEntre(jour, v.prochainRappel);
     if (j <= 30) alertes.push({ cls: j < 0 ? 'fort' : '', txt: `Rappel ${v.vaccin} ${j < 0 ? 'prévu depuis le' : 'prévu le'} ${dateFr(v.prochainRappel)}`, href: `#/voir/vaccins/${v.id}` });
   }
+  for (const { o, plan } of plans) if (plan.retard) alertes.push({ cls: 'fort', txt: `${plan.intitule} (${plan.faits + plan.prevus + 1}/${plan.total}) : prévu depuis le ${dateFr(plan.prochaine)}`, href: `#/voir/ordonnances/${o.id}` });
   for (const o of d.ordonnances) {
     if (!o.validite) continue;
     const j = joursEntre(jour, o.validite);
@@ -213,7 +273,8 @@ async function pageJour() {
   const tuile = (href, chiffre, titre, detail, cls = '') => `<a class="tuile ${cls}" href="${href}"><b>${esc(chiffre)}</b><span>${esc(titre)}</span><small>${esc(detail || '')}</small></a>`;
   const ligneRdv = r => `<li><a class="item" href="#/voir/rendezvous/${esc(r.id)}"><span class="date-bloc"><b>${esc(new Date(r.date + 'T12:00').getDate())}</b>${esc(new Date(r.date + 'T12:00').toLocaleDateString('fr-FR', { month: 'short' }))}</span>
     <span class="texte"><strong>${esc(M[r.medecinId]?.nom || C[r.centreId]?.nom || r.motif || 'Rendez-vous')}</strong><small>${esc([quand(r.date, r.heure), r.motif && (M[r.medecinId] || C[r.centreId]) ? r.motif : ''].filter(Boolean).join(' · '))}</small></span></a></li>`;
-  const ligneEx = e => `<li><a class="item" href="#/voir/examens/${esc(e.id)}"><span class="date-bloc"><b>${esc(new Date(e.date + 'T12:00').getDate())}</b>${esc(new Date(e.date + 'T12:00').toLocaleDateString('fr-FR', { month: 'short' }))}</span>
+  const ligneEx = e => e.du ? `<li><a class="item" href="#/voir/ordonnances/${esc(e.ordId)}"><span class="date-bloc"><b>${esc(new Date(e.date + 'T12:00').getDate())}</b>${esc(new Date(e.date + 'T12:00').toLocaleDateString('fr-FR', { month: 'short' }))}</span>
+    <span class="texte"><strong>${esc(e.intitule)}</strong><small>${esc(['vers le ' + dateFr(e.date), `${e.rang} sur ordonnance`, e.medecin].filter(Boolean).join(' · '))}</small></span><span class="etiquette">À faire</span></a></li>` : `<li><a class="item" href="#/voir/examens/${esc(e.id)}"><span class="date-bloc"><b>${esc(new Date(e.date + 'T12:00').getDate())}</b>${esc(new Date(e.date + 'T12:00').toLocaleDateString('fr-FR', { month: 'short' }))}</span>
     <span class="texte"><strong>${esc(e.intitule)}</strong><small>${esc([quand(e.date), C[e.centreId]?.nom || e.type].filter(Boolean).join(' · '))}</small></span></a></li>`;
 
   vue.innerHTML = `
@@ -275,13 +336,66 @@ async function pageMesMedicaments() {
         <p class="meta">${esc([o ? `Ordonnance du ${dateFr(o.date)}` : '', o && M[o.medecinId] ? M[o.medecinId].nom : '', t.fin ? `jusqu’au ${dateFr(t.fin)}` : 'au long cours'].filter(Boolean).join(' · '))}</p>
       </div></article>`;
   };
-  const groupes = MOMENTS.filter(mo => mo.v !== 'besoin').map(mo => ({ ...mo, items: enCours.filter(t => (t.frequence || 'jour') !== 'besoin' && momentsDe(t).includes(mo.v)) })).filter(g => g.items.length);
-  const besoin = enCours.filter(t => t.frequence === 'besoin');
+  const tri = (await db.reglage('triMedicaments')) || 'specialite';
+  const rangMoment = t => t.frequence === 'besoin' ? 99 : Math.min(99, ...momentsDe(t).map(v => MOMENTS.findIndex(x => x.v === v)).filter(i => i >= 0));
+  const nomMed = t => (MED[t.medicamentId]?.nom || '').toLowerCase();
+  let groupes, besoin = [];
+  if (tri === 'moment') {
+    groupes = MOMENTS.filter(mo => mo.v !== 'besoin').map(mo => ({ l: mo.l, items: enCours.filter(t => (t.frequence || 'jour') !== 'besoin' && momentsDe(t).includes(mo.v)) })).filter(g => g.items.length);
+    besoin = enCours.filter(t => t.frequence === 'besoin');
+  } else {
+    // Regroupement par spécialité du médecin qui a prescrit (via l'ordonnance)
+    const parSpe = new Map();
+    for (const t of enCours) {
+      const o = O[t.ordonnanceId], med = o && M[o.medecinId];
+      const cle = med ? (med.specialite || '').trim() || med.nom || 'Médecin' : 'Sans ordonnance';
+      if (!parSpe.has(cle)) parSpe.set(cle, { l: cle, medecins: new Set(), items: [] });
+      const g = parSpe.get(cle);
+      if (med && med.specialite) g.medecins.add(med.nom);
+      g.items.push(t);
+    }
+    groupes = [...parSpe.values()].sort((a, b) => (a.l === 'Sans ordonnance') - (b.l === 'Sans ordonnance') || a.l.localeCompare(b.l, 'fr'));
+    for (const g of groupes) {
+      g.l = g.l.charAt(0).toUpperCase() + g.l.slice(1);
+      g.sous = [...g.medecins].join(', ');
+      g.items.sort((a, b) => rangMoment(a) - rangMoment(b) || nomMed(a).localeCompare(nomMed(b), 'fr'));
+    }
+  }
+  const finis = terminesRecemment(d.traitements, MED, jour);
   vue.innerHTML = `${entete('Mes médicaments', { retour: '#/' })}
+    ${finis.length ? `<section class="groupe termines"><h2>Terminés récemment (${finis.length})</h2>
+      <p class="discret">La durée prévue par l’ordonnance est passée. Si tu prends toujours ces médicaments, touche « Je le prends toujours » : ils reviennent dans ta liste jusqu’à la prochaine ordonnance.</p>
+      ${finis.map(t => `<article class="carte med fini"><div class="med-texte">
+        <h3><a href="#/voir/traitements/${esc(t.id)}">${esc(libelle('medicaments', MED[t.medicamentId]) || 'Médicament')}</a></h3>
+        <p class="poso">${esc(t.posologie || '')}</p>
+        <p class="meta">${esc([O[t.ordonnanceId] ? `Ordonnance du ${dateFr(O[t.ordonnanceId].date)}` : '', O[t.ordonnanceId] && M[O[t.ordonnanceId].medecinId] ? M[O[t.ordonnanceId].medecinId].nom : '', `terminé le ${dateFr(t.fin)}`].filter(Boolean).join(' · '))}</p>
+        <div class="actions gauche edition"><button class="btn petit" data-continuer="${esc(t.id)}">Je le prends toujours</button><button class="btn secondaire petit" data-arreter="${esc(t.id)}">Je l’ai arrêté</button></div>
+      </div></article>`).join('')}</section>` : ''}
     ${enCours.length ? '' : `<section class="vide-etat">${ico('pilule', 'grand')}<h2>Aucun traitement en cours</h2><a class="btn edition" href="#/modifier/ordonnances/nouveau">Ajouter une ordonnance</a></section>`}
-    ${groupes.map(g => `<section class="groupe"><h2>${esc(g.l)}</h2>${g.items.map(carte).join('')}</section>`).join('')}
+    ${enCours.length ? `<div class="choix-tri" role="group" aria-label="Regrouper les médicaments">
+      <button class="${tri === 'specialite' ? 'actif' : ''}" data-tri="specialite">Par médecin</button>
+      <button class="${tri === 'moment' ? 'actif' : ''}" data-tri="moment">Par moment de la journée</button></div>` : ''}
+    ${groupes.map(g => `<section class="groupe"><h2 class="etiquette-spe">${esc(g.l)} <span class="nb">${g.items.length}</span></h2>${g.sous ? `<p class="discret sous-titre">${esc(g.sous)}</p>` : ''}${g.items.map(carte).join('')}</section>`).join('')}
     ${besoin.length ? `<section class="groupe"><h2>Si besoin</h2>${besoin.map(carte).join('')}</section>` : ''}
     <p class="discret centre"><a href="#/liste/traitements">Tous les traitements, y compris terminés</a></p>`;
+  brancherTermines(pageMesMedicaments);
+  $$('[data-tri]').forEach(b => b.addEventListener('click', async () => { await db.definirReglage('triMedicaments', b.dataset.tri); pageMesMedicaments(); }));
+}
+
+function brancherTermines(recharger) {
+  $$('[data-continuer]').forEach(b => b.addEventListener('click', async () => {
+    const t = await db.lire('traitements', b.dataset.continuer);
+    t.finPrevue = t.fin; t.fin = ''; t.prolonge = true;
+    await db.enregistrer('traitements', t);
+    toast('Remis dans tes médicaments jusqu’à la prochaine ordonnance');
+    recharger();
+  }));
+  $$('[data-arreter]').forEach(b => b.addEventListener('click', async () => {
+    const t = await db.lire('traitements', b.dataset.arreter);
+    t.vuTermine = true;
+    await db.enregistrer('traitements', t);
+    recharger();
+  }));
 }
 
 // ---------- Listes ----------
@@ -289,7 +403,7 @@ async function pageListe(type, params) {
   const s = SCHEMAS[type];
   if (!s) return pageJour();
   const d = await charger(...new Set([type, 'medecins', 'centres', 'medicaments', 'ordonnances']));
-  let items = d[type];
+  let items = d[type].filter(o => !o.brouillon);
   const meds = parId(d.medicaments), docs = parId(d.medecins), C = parId(d.centres);
   const q = db.normaliser(params.q || '');
   const filtreType = params.type || '';
@@ -440,7 +554,7 @@ async function afficherDocument(id, apresSuppression) {
   const url = urlBlob(d);
   dlg.innerHTML = `<div class="barre"><button class="btn secondaire" data-fermer>Fermer</button>
     <a class="btn secondaire" href="${url}" target="_blank" rel="noopener">Ouvrir</a>
-    <button class="btn danger" data-suppr>${ico('poubelle')} Supprimer</button></div>
+    <button class="btn danger edition" data-suppr>${ico('poubelle')} Supprimer</button></div>
     <div class="cadre">${d.mime === 'application/pdf' ? `<iframe src="${url}" title="Document PDF"></iframe>` : `<img src="${url}" alt="${esc(d.nom || 'Document')}">`}</div>`;
   $('[data-fermer]', dlg).onclick = () => dlg.close();
   $('[data-suppr]', dlg).onclick = async () => {
@@ -515,17 +629,43 @@ async function pageVoir(type, id) {
     const ts = d.traitements.filter(t => t.ordonnanceId === id);
     titre = `Ordonnance du ${dateFr(o.date)}`;
     corps = `<section class="carte"><dl>${ligneInfo('Prescripteur', lien('medecins', M[o.medecinId]))}${ligneInfo('Objet', esc(o.objet))}
-      ${ligneInfo('Valable jusqu’au', esc(dateFr(o.validite)))}${ligneInfo('Renouvelable', o.renouvelable ? 'Oui' : '')}${ligneInfo('Notes', esc(o.notes).replace(/\n/g, '<br>'))}</dl></section>
-      <section class="groupe"><h2>Médicaments prescrits (${ts.length})</h2><ul class="liste">${ts.map(t => `<li><a class="item" href="#/voir/traitements/${esc(t.id)}"><span class="vignette">${ico('pilule')}</span><span class="texte"><strong>${esc(libelle('medicaments', MED[t.medicamentId]))}</strong><small>${esc(t.posologie || '')}</small></span>${traitementActif(t) ? '<span class="etiquette">En cours</span>' : ''}</a></li>`).join('') || '<li class="discret">Aucun pour l’instant. Ajoute une photo de l’ordonnance pour laisser l’app les lire.</li>'}</ul>
+      ${ligneInfo('Valable jusqu’au', esc(dateFr(o.validite)))}${ligneInfo('Renouvelable', o.renouvelable ? 'Oui' : '')}${ligneInfo('Examens prescrits', esc(o.bioIntitule))}${ligneInfo('Jusqu’au', o.bioFin ? esc(dateFr(o.bioFin)) : '')}${ligneInfo('Notes', esc(o.notes).replace(/\n/g, '<br>'))}</dl></section>
+      ${(() => {
+        const exs = d.examens.filter(e => e.ordonnanceId === id && !e.brouillon).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const carteEx = e => {
+          const res = e.resultats || [];
+          const hors = res.filter(horsNorme);
+          const montres = (hors.length ? hors : res).slice(0, 6);
+          return `<article class="carte resultat-ordo"><a class="tete-res" href="#/voir/examens/${esc(e.id)}"><span class="texte"><strong>${esc(e.intitule || e.type || 'Examen')}</strong>
+            <small>${esc([dateFr(e.date), C[e.centreId]?.nom, e.date > aujourdhui() ? 'à venir' : ''].filter(Boolean).join(' · '))}</small></span>
+            ${hors.length ? `<span class="etiquette alerte-etq">${hors.length} hors réf.</span>` : res.length ? '<span class="etiquette">Normaux</span>' : ''}<span class="chevron">›</span></a>
+            ${montres.length ? `<table class="resultats compact"><tbody>${montres.map(r => `<tr class="${horsNorme(r) ? 'hors' : ''}"><td>${esc(r.nom)}</td><td class="num"><b>${esc(r.valeur)}</b> ${esc(r.unite || '')}</td></tr>`).join('')}</tbody></table>` : (e.conclusion ? `<p>${esc(e.conclusion)}</p>` : '')}
+            ${res.length > montres.length ? `<a class="lien-suite" href="#/voir/examens/${esc(e.id)}">Voir les ${res.length} résultats</a>` : ''}</article>`;
+        };
+        const lies = new Set(exs.map(e => e.id));
+        const suggestions = d.examens.filter(e => !e.ordonnanceId && !e.brouillon && !lies.has(e.id) && e.date >= (o.date || '') && (!o.medecinId || !e.prescripteurId || e.prescripteurId === o.medecinId))
+          .sort((a, b) => (a.date || '').localeCompare(b.date || '')).slice(0, 5);
+        return `<section class="groupe" id="resultats-ordo"><h2>Résultats des examens (${exs.length})</h2>
+          ${exs.map(carteEx).join('') || '<p class="discret carte">Aucun examen relié à cette ordonnance pour l’instant.</p>'}
+          ${suggestions.length ? `<div class="edition"><h3>Examens qui viennent peut-être de cette ordonnance</h3><ul class="liste">${suggestions.map(e => `<li><div class="item"><span class="texte"><strong>${esc(e.intitule || e.type)}</strong><small>${esc([dateFr(e.date), C[e.centreId]?.nom, M[e.prescripteurId]?.nom].filter(Boolean).join(' · '))}</small></span><button class="btn secondaire petit" data-relier="${esc(e.id)}">Relier</button></div></li>`).join('')}</ul></div>` : ''}
+          <a class="btn secondaire edition" href="#/modifier/examens/nouveau?ordonnanceId=${esc(id)}&prescripteurId=${esc(o.medecinId || '')}&date=${esc(aujourdhui())}">${ico('ajouter')} Ajouter un examen lié</a></section>`;
+      })()}
+      <section class="groupe"><h2>Médicaments prescrits (${ts.length})</h2><ul class="liste">${ts.map(t => `<li><a class="item" href="#/voir/traitements/${esc(t.id)}"><span class="vignette">${ico('pilule')}</span><span class="texte"><strong>${esc(libelle('medicaments', MED[t.medicamentId]))}</strong><small>${esc(t.posologie || '')}</small></span>${traitementActif(t) ? '<span class="etiquette">En cours</span>' : t.arrete ? '<span class="etiquette discrete">Arrêté</span>' : t.fin && t.fin < aujourdhui() ? `<span class="etiquette discrete">Terminé le ${esc(dateFr(t.fin))}</span>` : ''}</a></li>`).join('') || '<li class="discret">Aucun pour l’instant. Ajoute une photo de l’ordonnance pour laisser l’app les lire.</li>'}</ul>
       <div class="actions gauche edition"><a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(id)}&debut=${esc(o.date)}">${ico('ajouter')} Ajouter un médicament</a>
       <a class="btn secondaire" href="#/lecture/${esc(id)}/texte">${ico('lire')} Coller le texte de l’ordonnance</a></div></section>
       ${(() => {
-        const exs = d.examens.filter(e => e.ordonnanceId === id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-        return `<section class="groupe"><h2>Examens liés à cette ordonnance (${exs.length})</h2><ul class="liste">${exs.map(e => {
-          const hr = (e.resultats || []).filter(horsNorme).length;
-          return `<li><a class="item" href="#/voir/examens/${esc(e.id)}"><span class="texte"><strong>${esc(e.intitule)}</strong><small>${esc([dateFr(e.date), C[e.centreId]?.nom, (e.resultats || []).length ? `${e.resultats.length} résultats` : (e.date > aujourdhui() ? 'à venir' : '')].filter(Boolean).join(' · '))}</small></span>${hr ? `<span class="etiquette alerte-etq">${hr} hors réf.</span>` : ''}</a></li>`;
-        }).join('') || '<li class="discret">Aucun</li>'}</ul>
-        <a class="btn secondaire edition" href="#/modifier/examens/nouveau?ordonnanceId=${esc(id)}&prescripteurId=${esc(o.medecinId || '')}&date=${esc(aujourdhui())}">${ico('ajouter')} Ajouter un examen lié</a></section>`;
+        const plan = planBio(o, d.examens);
+        if (!plan) return '';
+        const pct = Math.round(100 * plan.faits / plan.total);
+        return `<section class="groupe"><h2>Examens à faire</h2><article class="carte suivi-bio">
+          <p><b>${esc(plan.intitule)}</b></p>
+          <p class="discret">${esc(plan.rythme)}${plan.total > 1 ? `, ${plan.total} fois` : ''} à partir du ${esc(dateFr(o.date))}</p>
+          <div class="jauge-bio"><span style="width:${pct}%"></span></div>
+          <p><b>${plan.faits}</b> réalisé${plan.faits > 1 ? 's' : ''} sur <b>${plan.total}</b>${plan.prevus ? `, ${plan.prevus} déjà prévu${plan.prevus > 1 ? 's' : ''}` : ''}</p>
+          ${plan.termine ? '<p class="ok-annonce">Tous les examens de cette ordonnance sont faits.</p>'
+            : plan.prochaine ? `<p class="${plan.retard ? 'alerte-annonce' : ''}">Prochain examen ${plan.retard ? 'prévu depuis le' : 'prévu vers le'} <b>${esc(dateFr(plan.prochaine))}</b></p>
+              <a class="btn edition" href="#/modifier/examens/nouveau?ordonnanceId=${esc(id)}&prescripteurId=${esc(o.medecinId || '')}&date=${esc(plan.prochaine)}&intitule=${encodeURIComponent(plan.intitule)}&type=${encodeURIComponent(typeBio(plan.intitule))}">${ico('ajouter')} Ajouter l’examen prévu</a>` : ''}
+        </article></section>`;
       })()}
       ${await blocDocuments('ordonnances', id, { lecture: true })}`;
   } else if (type === 'traitements') {
@@ -565,6 +705,15 @@ async function pageVoir(type, id) {
   const retour = type === 'traitements' && o.ordonnanceId ? `#/voir/ordonnances/${o.ordonnanceId}` : `#/liste/${type}`;
   vue.innerHTML = `${entete(titre, { retour, action: { href: `#/modifier/${type}/${id}`, label: 'Modifier', icone: 'modifier' } })}${corps}`;
   brancherDocuments(recharger);
+  $$('[data-relier]').forEach(b => b.addEventListener('click', async () => {
+    const e = await db.lire('examens', b.dataset.relier);
+    if (!e) return;
+    e.ordonnanceId = id;
+    if (!e.prescripteurId && o.medecinId) e.prescripteurId = o.medecinId;
+    await db.enregistrer('examens', e);
+    toast('Examen relié à l’ordonnance');
+    recharger();
+  }));
 }
 
 // ---------- Formulaires ----------
@@ -802,7 +951,10 @@ async function rapprocher(p, meds) {
     return { r, score };
   }).sort((a, b) => b.score - a.score);
   p.candidats = notes.slice(0, 6).map(x => x.r);
-  p.statut = p.correction ? 'proche' : (nbLigne.length && !nombres(p.candidats[0].nom).some(n => nbLigne.includes(n)) ? 'proche' : 'sur');
+  const dosagesDifferents = new Set(p.candidats.map(c => nombres(c.nom).join('/'))).size > 1;
+  p.statut = p.correction ? 'proche'
+    : nbLigne.length ? (nombres(p.candidats[0].nom).some(n => nbLigne.includes(n)) ? 'sur' : 'proche')
+    : (dosagesDifferents ? 'proche' : 'sur'); // pas de dosage écrit et plusieurs dosages existent : à vérifier
   return p;
 }
 
@@ -817,7 +969,7 @@ function ajouterDuree(iso, duree) {
 async function pageLecture(ordonnanceId, docId) {
   const ord = await db.lire('ordonnances', ordonnanceId);
   if (!ord) return pageJour();
-  const retour = `#/voir/ordonnances/${ordonnanceId}`;
+  const retour = ord.brouillon ? '#/liste/ordonnances' : `#/voir/ordonnances/${ordonnanceId}`;
 
   // Variante « Coller le texte » (Texte en direct d'iOS)
   if (docId === 'texte') {
@@ -855,6 +1007,7 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
   const ordonnanceId = ord.id;
   const props = extrairePropositions(lignes);
   const ent = extraireEntete(lignes, [...(lignes.entete || []), ...(lignes.brutes || [])]);
+  const bio = extraireRenouvellement(lignes.brutes && lignes.brutes.length ? lignes.brutes : lignes);
   const medecins = await db.tous('medecins');
   const nomFamille = ent.nom ? db.normaliser(ent.nom.split(' ').pop()) : '';
   const medExistant = (ent.rpps && medecins.find(m => m.rpps === ent.rpps)) || (nomFamille.length >= 3 && medecins.find(m => db.normaliser(m.nom).split(/\s+/).includes(nomFamille))) || null;
@@ -869,7 +1022,7 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
     : p.statut === 'proche' ? `<span class="etat proche">${p.correction ? `Lu « ${esc(p.nom.split(' ')[0])} », proche de ${esc(p.correction)}` : 'Dosage à vérifier'}</span>`
     : '<span class="etat absent">Pas dans la base des médicaments</span>';
 
-  vue.innerHTML = `${entete('Vérifier les médicaments', { retour: `#/voir/ordonnances/${ordonnanceId}` })}
+  vue.innerHTML = `${entete('Vérifier les médicaments', { retour: ord.brouillon ? '#/liste/ordonnances' : `#/voir/ordonnances/${ordonnanceId}` })}
     ${doc ? `<img src="${urlBlob(doc)}" alt="Ordonnance" class="ordo-image">` : ''}
     <section class="groupe">
     <p class="discret">Compare chaque fiche avec l’ordonnance. Les lignes incertaines sont <b>décochées</b> : coche-les seulement si elles sont justes.${nbBdpm ? '' : ' Importe la base des médicaments (Sauvegarde et réglages) pour une meilleure reconnaissance.'}</p>
@@ -887,6 +1040,13 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
           ${medActuel ? `<p class="discret">L’ordonnance est actuellement associée à ${esc(medActuel.nom)}.</p>` : ''}`) : ''}
     </article>`}
     ${(() => { const n = nombreAnnonce(lignes); return n == null ? '' : n === props.length ? `<p class="carte ok-annonce">L’ordonnance annonce ${n} médicament${n > 1 ? 's' : ''} : ${props.length} trouvé${props.length > 1 ? 's' : ''}.</p>` : `<p class="carte alerte-annonce">Attention : l’ordonnance annonce ${n} médicament${n > 1 ? 's' : ''}, l’app en a trouvé ${props.length}. Vérifie avec l’ordonnance et ajoute ceux qui manquent à la main.</p>`; })()}
+    ${bio.trouve || !props.length ? `<article class="carte bio-ordo"><h2>Examens prescrits</h2>
+      <label class="interrupteur"><input type="checkbox" id="bio-garder" ${bio.trouve ? 'checked' : ''}><span>Cette ordonnance prescrit des examens à faire (prise de sang, imagerie…)</span></label>
+      <div class="champs-bio">
+      <label class="champ"><span>Examens</span><input id="bio-intitule" value="${esc(bio.intitule || ord.bioIntitule || '')}" placeholder="ex. Bilan sanguin : NFS, créatinine"></label>
+      <label class="champ"><span>Rythme</span><select id="bio-rythme">${Object.keys(PAS_BIO).map(r => `<option ${r === (bio.rythme || 'Une seule fois') ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
+      <label class="champ"><span>Nombre d’examens prévus</span><input id="bio-nombre" type="number" min="1" inputmode="numeric" value="${esc(bio.nombre || '1')}"><small class="aide">« À renouveler 11 fois » veut dire 12 examens au total.</small></label></div>
+    </article>` : ''}
     ${props.length ? '' : '<p class="carte">Aucun médicament reconnu. Si l’ordonnance est manuscrite ou peu lisible, essaie « Coller le texte de l’ordonnance » ou ajoute les médicaments à la main.</p>'}
     <div id="propositions">${props.map((p, lIndex) => {
       const garder = !!(p.existant || p.statut === 'sur');
@@ -905,13 +1065,16 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
       <div class="puces">${MOMENTS.map(m => `<label class="puce-case"><input type="checkbox" name="moments" value="${m.v}" ${devinerMoments(p.posologie).includes(m.v) ? 'checked' : ''}><span>${m.l}</span></label>`).join('')}</div>
       ${p.duree ? `<p class="discret">Fin calculée : ${esc(dateFr(ajouterDuree(ord.date, p.duree)))} (${p.duree.n} ${p.duree.unite}${p.duree.n > 1 && p.duree.unite !== 'mois' ? 's' : ''})</p>` : ''}
     </article>`; }).join('')}</div>
-    <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texteBrut || lignes.join('\n'))}</pre></details>
-    <div class="actions collantes"><a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(ordonnanceId)}&debut=${esc(ord.date)}">Ajouter à la main</a>
+    <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(texteBrut || lignes.join('\n'))}</pre>
+      ${lignes.entete && lignes.entete.length ? `<h3>Haut de la page (lecture fine)</h3><pre class="texte-lu">${esc(lignes.entete.join('\n'))}</pre>` : ''}</details>
+    <div class="actions collantes">${ord.brouillon ? '<a class="btn danger secondaire" href="#/liste/ordonnances">Annuler l’import</a>' : ''}<a class="btn secondaire" href="#/modifier/traitements/nouveau?ordonnanceId=${esc(ordonnanceId)}&debut=${esc(ord.date)}">Ajouter à la main</a>
     ${true ? `<button class="btn" id="valider">${props.length ? 'Enregistrer' : 'Enregistrer l’en-tête'}</button>` : ''}</div></section>`;
 
   $$('.proposition [name="garder"]').forEach(c => c.addEventListener('change', () => c.closest('.proposition').classList.toggle('incertaine', !c.checked)));
   const cc = $('#med-creer');
   if (cc) { const maj = () => $('.champs-med').style.display = cc.checked ? '' : 'none'; cc.addEventListener('change', maj); maj(); }
+  const bg = $('#bio-garder');
+  if (bg) { const maj = () => $('.champs-bio').style.display = bg.checked ? '' : 'none'; bg.addEventListener('change', maj); maj(); }
   // Applique l'en-tête (médecin, date) à l'ordonnance
   const appliquerEntete = async () => {
     let modifie = false;
@@ -924,11 +1087,17 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
     }
     const dSaisie = $('#date-ordo') && $('#date-ordo').value;
     if (dSaisie && dSaisie !== ord.date) { ord.date = dSaisie; modifie = true; }
+    if ($('#bio-garder') && $('#bio-garder').checked && $('#bio-intitule').value.trim()) {
+      ord.bioIntitule = $('#bio-intitule').value.trim(); ord.bioRythme = $('#bio-rythme').value; ord.bioNombre = $('#bio-nombre').value; modifie = true;
+      if (!ord.objet) ord.objet = ord.bioIntitule.slice(0, 80);
+    }
     if (modifie) await db.enregistrer('ordonnances', ord);
     return modifie;
   };
   const bv = $('#valider');
   if (bv) bv.onclick = async () => {
+    if (ord.brouillon) { delete ord.brouillon; await db.enregistrer('ordonnances', ord); }
+    brouillon = null;
     await appliquerEntete();
     let n = 0;
     for (const art of $$('.proposition')) {
@@ -947,6 +1116,10 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
         const dm = nom.match(/^(.*?)\s+(\d[\d.,\s]*\s?(?:mg|g|µg|ml|ui|u\/ml|%)\S*)/i);
         medicamentId = (await db.enregistrer('medicaments', { nom: titreCase(dm ? dm[1] : nom), dosage: dm ? dm[2] : '', generique: '' })).id;
       }
+      const MEDx = parId(await db.tous('medicaments'));
+      for (const ancien of (await db.tous('traitements')).filter(t => t.ordonnanceId !== ordonnanceId && traitementActif(t, ord.date) && (t.debut || '') < ord.date && !t.fin && memeMedicament(t, { medicamentId }, MEDx))) {
+        ancien.fin = ajouterJours(ord.date, -1); await db.enregistrer('traitements', ancien);
+      }
       await db.enregistrer('traitements', {
         medicamentId, ordonnanceId, debut: ord.date, fin: ajouterDuree(ord.date, p.duree),
         posologie: art.querySelector('[name="posologie"]').value.trim(),
@@ -962,16 +1135,42 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
 }
 
 // ---------- Lecture d'un compte rendu de laboratoire ----------
+// Un import (ordonnance ou compte rendu) reste un brouillon tant qu'il n'est pas enregistré depuis l'écran de vérification.
+// Si on quitte cet écran autrement, le brouillon et son document sont supprimés.
+let brouillon = null; // { type, id, page }
+
+async function supprimerFiche(type, id) {
+  if (type === 'ordonnances') for (const t of (await db.tous('traitements')).filter(t => t.ordonnanceId === id)) await db.supprimer('traitements', t.id);
+  for (const doc of await db.documentsDe(type, id)) { await db.supprimer('documents', doc.id); oublierUrl(doc.id); }
+  await db.supprimer(type, id);
+}
+
+async function abandonnerBrouillon(routeSuivante) {
+  if (!brouillon) return;
+  const { page, id } = brouillon;
+  const [p, a] = routeSuivante;
+  if (p === page && a === id) return; // on reste sur l'écran de vérification
+  const b = brouillon; brouillon = null;
+  const fiche = await db.lire(b.type, b.id);
+  if (fiche && fiche.brouillon) { await supprimerFiche(b.type, b.id); toast('Import annulé'); }
+}
+
+async function nettoyerBrouillons() {
+  for (const type of ['ordonnances', 'examens']) for (const f of await db.tous(type)) if (f.brouillon) await supprimerFiche(type, f.id);
+}
+
 async function importerOrdonnance(fichier, ord = null) {
   const blob = await compresserImage(fichier);
-  const o = ord || await db.enregistrer('ordonnances', { date: aujourdhui() });
+  const o = await db.enregistrer('ordonnances', { ...(ord || { date: aujourdhui() }), brouillon: true });
+  brouillon = { type: 'ordonnances', id: o.id, page: 'lecture' };
   const doc = await db.enregistrer('documents', { parentType: 'ordonnances', parentId: o.id, role: null, nom: fichier.name, mime: fichier.type === 'application/pdf' ? 'application/pdf' : (blob.type || fichier.type), blob, ajouteLe: new Date().toISOString() });
   aller(`#/lecture/${o.id}/${doc.id}`);
 }
 
 async function importerCompteRendu(fichier) {
   const blob = await compresserImage(fichier);
-  const ex = await db.enregistrer('examens', { date: aujourdhui(), type: 'Prise de sang', intitule: 'Bilan biologique', resultats: [] });
+  const ex = await db.enregistrer('examens', { date: aujourdhui(), type: 'Prise de sang', intitule: 'Bilan biologique', resultats: [], brouillon: true });
+  brouillon = { type: 'examens', id: ex.id, page: 'resultats' };
   const doc = await db.enregistrer('documents', { parentType: 'examens', parentId: ex.id, role: null, nom: fichier.name, mime: fichier.type === 'application/pdf' ? 'application/pdf' : (blob.type || fichier.type), blob, ajouteLe: new Date().toISOString() });
   aller(`#/resultats/${ex.id}/${doc.id}`);
 }
@@ -986,7 +1185,7 @@ async function pageResultats(examenId, docId) {
   const ex = await db.lire('examens', examenId);
   const doc = await db.lire('documents', docId);
   if (!ex || !doc) return pageJour();
-  const retour = `#/voir/examens/${examenId}`;
+  const retour = ex.brouillon ? '#/liste/examens' : `#/voir/examens/${examenId}`;
   const estPdf = doc.mime === 'application/pdf';
   vue.innerHTML = `${entete('Lecture des résultats', { retour })}
     <div id="etat-lecture" class="carte"><p>Lecture du compte rendu… <b id="pct"></b></p><div class="jauge"><span id="barre" style="width:0%"></span></div>
@@ -999,7 +1198,8 @@ async function pageResultats(examenId, docId) {
   const { resultats, entete: ent } = lireCompteRendu(lignes);
   const contacts = await db.tous('medecins');
   const centres = await db.tous('centres');
-  const ordos = await db.tous('ordonnances');
+  const ordos = (await db.tous('ordonnances')).filter(o => !o.brouillon);
+  const examensTous = await db.tous('examens');
   const M2 = parId(contacts);
   const labo = ent.labo ? trouverContact(centres, ent.labo) : null;
   const presc = ent.prescripteur ? trouverContact(contacts, ent.prescripteur) : null;
@@ -1015,10 +1215,14 @@ async function pageResultats(examenId, docId) {
         : `<label class="interrupteur"><input type="checkbox" id="r-presc-creer"><span>Créer le médecin prescripteur <b>${esc(nomPresc)}</b></span></label>`) : ''}
     </article>
     ${(() => {
-      const cand = ordos.filter(o => !ent.date || o.date <= ent.date).sort((a, b) => (presc && b.medecinId === presc.id) - (presc && a.medecinId === presc.id) || (b.date || '').localeCompare(a.date || ''));
+      const exTous = examensTous.filter(e => e.id !== ex.id);
+      const pl = Object.fromEntries(ordos.map(o => [o.id, planBio(o, exTous, ent.date || aujourdhui())]));
+      const reste = o => !!(pl[o.id] && !pl[o.id].termine);
+      const cand = ordos.filter(o => !ent.date || o.date <= ent.date).sort((a, b) => reste(b) - reste(a) || (presc && b.medecinId === presc.id) - (presc && a.medecinId === presc.id) || (b.date || '').localeCompare(a.date || ''));
+      if (!ex.ordonnanceId) { const auto = cand.find(reste); if (auto) ex.ordonnanceId = auto.id; }
       return `<article class="carte"><label class="champ"><span>Ordonnance qui a prescrit cet examen</span><select id="r-ordo">
-        <option value="">— Aucune —</option>${cand.map(o => `<option value="${esc(o.id)}" ${o.id === ex.ordonnanceId ? 'selected' : ''}>${esc(dateFr(o.date))}${M2[o.medecinId] ? ' — ' + esc(M2[o.medecinId].nom) : ''}${o.objet ? ' — ' + esc(o.objet) : ''}</option>`).join('')}</select>
-        <small class="aide">Les ordonnances du médecin prescripteur sont proposées en premier.</small></label></article>`;
+        <option value="">— Aucune —</option>${cand.map(o => `<option value="${esc(o.id)}" ${o.id === ex.ordonnanceId ? 'selected' : ''}>${esc(dateFr(o.date))}${M2[o.medecinId] ? ' — ' + esc(M2[o.medecinId].nom) : ''}${o.objet ? ' — ' + esc(o.objet) : ''}${pl[o.id] ? (o.objet ? '' : ` — ${esc(pl[o.id].intitule.slice(0, 40))}`) + ` (${pl[o.id].termine ? 'examens terminés' : `examen ${pl[o.id].faits + 1} sur ${pl[o.id].total}`})` : ''}</option>`).join('')}</select>
+        <small class="aide">Les ordonnances qui ont encore des examens à faire sont proposées en premier, puis celles du médecin prescripteur.</small></label></article>`;
     })()}
     <section class="groupe"><h2>Résultats lus (${resultats.length})</h2>
       <p class="discret">Compare avec le compte rendu. Les mêmes résultats exprimés dans une seconde unité sont décochés par défaut.</p>
@@ -1029,7 +1233,7 @@ async function pageResultats(examenId, docId) {
       </tbody></table></div>` : '<p class="carte">Aucun résultat reconnu. Si c’est une photo ou un scan, la reconnaissance a pu échouer : saisis les valeurs à la main (crayon sur la fiche de l’examen).</p>'}
     </section>
     <details class="carte"><summary>Texte lu en entier</summary><pre class="texte-lu">${esc(lignes.join('\n'))}</pre></details>
-    <div class="actions collantes"><button class="btn" id="enregistrer-res">Enregistrer</button></div>`;
+    <div class="actions collantes">${ex.brouillon ? '<a class="btn danger secondaire" href="#/liste/examens">Annuler l’import</a>' : ''}<button class="btn" id="enregistrer-res">Enregistrer</button></div>`;
 
   const fusionner = (existants, nouveaux) => {
     const res = (existants || []).slice();
@@ -1041,6 +1245,8 @@ async function pageResultats(examenId, docId) {
   };
 
   $('#enregistrer-res').onclick = async () => {
+    delete ex.brouillon;
+    brouillon = null;
     if ($('#r-date') && $('#r-date').checked) ex.date = ent.date;
     else if (!dateDiff && ent.date) ex.date = ent.date;
     if ($('#r-labo-creer') && $('#r-labo-creer').checked) {
@@ -1151,6 +1357,30 @@ async function pageUrgence(edition) {
     <p class="discret">Les secours consultent en priorité la fiche médicale d’urgence de l’app Santé d’iOS, visible depuis l’écran verrouillé. Pense à la remplir aussi.</p>`;
 }
 
+// ---------- Lien Dropbox ----------
+// Un lien de partage www.dropbox.com ne se télécharge pas depuis une app web (CORS) ;
+// le même lien sur dl.dropboxusercontent.com, lui, le permet.
+function lienDirectDropbox(lien) {
+  let u;
+  try { u = new URL(String(lien || '').trim()); } catch (e) { throw new Error('Ce n’est pas un lien valide. Colle le lien copié dans Dropbox.'); }
+  if (!/(^|\.)dropbox\.com$|(^|\.)dropboxusercontent\.com$/.test(u.hostname)) throw new Error('Ce lien ne vient pas de Dropbox.');
+  if (/\/(home|work)(\/|$)/.test(u.pathname) && !/\/(s|scl)\//.test(u.pathname)) throw new Error('C’est l’adresse d’un dossier Dropbox, pas un lien de partage. Utilise « Copier le lien ».');
+  u.protocol = 'https:';
+  u.hostname = 'dl.dropboxusercontent.com';
+  u.searchParams.delete('raw');
+  u.searchParams.set('dl', '1');
+  return u.toString();
+}
+async function telechargerDropbox(lien) {
+  let rep;
+  try { rep = await fetch(lienDirectDropbox(lien), { cache: 'no-store' }); }
+  catch (e) { throw new Error('Téléchargement impossible. Vérifie la connexion internet, ou que le lien Dropbox est toujours actif.'); }
+  if (!rep.ok) throw new Error(rep.status === 404 || rep.status === 410 ? 'Dropbox ne trouve plus ce fichier : le lien a peut-être été supprimé. Recopie-le dans Dropbox.' : `Dropbox a répondu par une erreur (${rep.status}).`);
+  const blob = await rep.blob();
+  if (/text\/html/.test(rep.headers.get('content-type') || '') || blob.size < 40) throw new Error('Le lien ne mène pas au fichier publié. Recopie le lien de dossier-sante-iphone.mds dans Dropbox.');
+  return new File([blob], 'dossier-sante-iphone.mds', { type: 'application/octet-stream' });
+}
+
 // ---------- Sauvegarde et réglages ----------
 async function pageSauvegarde() {
   const derniere = await db.reglage('derniereSauvegarde');
@@ -1162,23 +1392,34 @@ async function pageSauvegarde() {
 
   const publieLe = await db.reglage('publieLe');
   const poignee = await db.reglage('fichierPublication');
+  const lienDbx = await db.reglage('lienDropbox');
+  const dossierSauv = await db.reglage('dossierSauvegarde');
   vue.innerHTML = `${entete(consultation ? 'Mise à jour et réglages' : 'Publication et réglages', { retour: '#/plus' })}
     ${consultation ? `<section class="carte"><h2>Mettre à jour depuis le PC</h2>
       <p>${publieLe ? `Données actuelles : publication du PC du <b>${esc(dateFr(publieLe))}</b>.` : 'Aucune donnée reçue du PC pour l’instant.'}</p>
-      <p class="discret">Choisis le fichier <b>dossier-sante-iphone.mds</b> dans ton dossier Dropbox, puis saisis le mot de passe de publication.</p>
-      <label class="btn">${ico('sauvegarde')} Choisir le fichier publié<input type="file" id="maj-pc" hidden></label></section>`
+      ${lienDbx ? `<div class="actions gauche"><button class="btn" id="maj-lien">${ico('sauvegarde')} Mettre à jour depuis Dropbox</button></div>
+        <p class="discret">Télécharge la dernière publication avec le lien enregistré. <button class="lien" id="changer-lien">Changer le lien</button></p>`
+      : `<h3>Mise à jour en une touche (recommandé)</h3>
+        <p class="discret">Dans l’app <b>Dropbox</b> de l’iPhone, touche les <b>•••</b> à côté de <b>dossier-sante-iphone.mds</b>, puis <b>Partager</b> et <b>Copier le lien</b>. Colle-le ici, une seule fois.</p>
+        <label class="champ"><span>Lien Dropbox du fichier publié</span><input id="lien-dbx" type="url" inputmode="url" placeholder="https://www.dropbox.com/scl/fi/…" autocomplete="off"></label>
+        <div class="actions gauche"><button class="btn" id="enreg-lien">Enregistrer le lien et mettre à jour</button></div>`}
+      <details><summary>Autre méthode : choisir le fichier</summary>
+      <p class="discret">Choisis le fichier <b>dossier-sante-iphone.mds</b>, puis saisis le mot de passe de publication.</p>
+      <label class="btn secondaire">${ico('sauvegarde')} Choisir le fichier publié<input type="file" id="maj-pc" hidden></label></details></section>`
     : `<section class="carte"><h2>Publier vers l’iPhone</h2>
       <p>${publieLe ? `Dernière publication le <b>${esc(dateFr(publieLe))}</b>.` : 'Jamais publié.'}${poignee && poignee.name ? ` Fichier : <b>${esc(poignee.name)}</b>.` : ''}</p>
-      <p class="discret">Crée un fichier chiffré avec toutes tes fiches, à enregistrer dans ton dossier Dropbox. Sur l’iPhone, l’app le relit avec « Mettre à jour ». La première fois, choisis l’emplacement dans Dropbox : l’app le retient pour les fois suivantes.</p>
+      <p class="discret">Crée un fichier chiffré avec toutes tes fiches, à enregistrer dans ton dossier Dropbox. Sur l’iPhone, l’app le relit avec « Mettre à jour ». La première fois, choisis l’emplacement dans Dropbox : l’app le retient pour les fois suivantes, et le lien Dropbox de l’iPhone reste valable à chaque nouvelle publication.</p>
       <div class="actions gauche"><button class="btn" id="publier">${ico('sauvegarde')} Publier maintenant</button>
-      ${poignee ? '<button class="btn secondaire" id="changer-fichier">Changer d’emplacement</button>' : ''}</div></section>`}
+      ${window.showSaveFilePicker ? `<button class="btn secondaire" id="changer-fichier">${poignee ? 'Changer d’emplacement' : 'Choisir l’emplacement'}</button>` : ''}</div></section>`}
     <section class="carte"><h2>Cet appareil</h2>
       <p class="discret">${consultation ? 'Mode <b>consultation</b> : les données viennent du PC, la saisie est masquée.' : 'Mode <b>saisie</b> : c’est ici que tu crées et modifies les fiches.'}</p>
       <button class="btn secondaire" id="changer-role">${consultation ? 'Passer en mode saisie' : 'Passer en mode consultation'}</button></section>
     <section class="carte edition"><h2>Sauvegarde chiffrée</h2>
       <p>${derniere ? `Dernière sauvegarde le <b>${esc(dateFr(derniere))}</b>.` : 'Aucune sauvegarde pour l’instant.'}</p>
-      <p class="discret">Le fichier contient toutes tes fiches, photos et PDF, chiffrés avec ton mot de passe (AES-256). Dans la feuille de partage, choisis « Enregistrer dans Fichiers », puis ton dossier Dropbox. <b>Sans le mot de passe, personne ne peut relire la sauvegarde, pas même toi : note-le en lieu sûr.</b></p>
-      <button class="btn" id="sauver">${ico('sauvegarde')} Créer une sauvegarde</button></section>
+      ${dossierPossible() ? `<p class="emplacement">${ico('sauvegarde')} ${dossierSauv && dossierSauv.name ? `Dossier des sauvegardes : <b>${esc(dossierSauv.name)}</b>` : 'Aucun dossier choisi : il te sera demandé à la première sauvegarde.'}</p>` : ''}
+      <p class="discret">Le fichier <b>dossier-sante-AAAA-MM-JJ.mds</b> contient toutes tes fiches, photos et PDF, chiffrés avec ton mot de passe (AES-256). ${dossierPossible() ? 'Choisis de préférence un dossier hors du PC (Dropbox, clé USB, disque externe), différent de celui de la publication.' : 'Dans la feuille de partage, choisis « Enregistrer dans Fichiers », puis ton dossier Dropbox.'} <b>Sans le mot de passe, personne ne peut relire la sauvegarde, pas même toi : note-le en lieu sûr.</b></p>
+      <div class="actions gauche"><button class="btn" id="sauver">${ico('sauvegarde')} Créer une sauvegarde</button>
+      ${dossierPossible() ? `<button class="btn secondaire" id="changer-dossier">${dossierSauv ? 'Changer de dossier' : 'Choisir le dossier'}</button>` : ''}</div></section>
     <section class="carte"><h2>Restaurer une sauvegarde</h2>
       <p class="discret">Remplace toutes les données de cet appareil par celles de la sauvegarde. À utiliser sur un nouveau téléphone.</p>
       <label class="btn secondaire">Choisir le fichier de sauvegarde<input type="file" id="restaurer" hidden></label></section>
@@ -1216,12 +1457,48 @@ async function pageSauvegarde() {
     } catch (e) { toast('Échec : ' + e.message); }
   };
   const bc = $('#changer-fichier');
-  if (bc) bc.onclick = async () => { await oublierFichierChoisi(); toast('L’emplacement sera redemandé à la prochaine publication'); pageSauvegarde(); };
+  if (bc) bc.onclick = async () => {
+    try {
+      const p = await window.showSaveFilePicker({ suggestedName: 'dossier-sante-iphone.mds', types: [{ description: 'Publication Mon dossier santé', accept: { 'application/octet-stream': ['.mds'] } }] });
+      await db.definirReglage('fichierPublication', p);
+      toast(`Les publications iront dans ${p.name}`);
+      pageSauvegarde();
+    } catch (e) { if (e.name !== 'AbortError') toast('Échec : ' + e.message); }
+  };
+  const bcd = $('#changer-dossier');
+  if (bcd) bcd.onclick = async () => {
+    const d = await obtenirDossierSauvegarde(true);
+    if (d && d !== 'annule') { toast(`Les sauvegardes iront dans le dossier ${d.name}`); pageSauvegarde(); }
+  };
   $('#changer-role').onclick = async () => {
     if (!consultation && !(await confirmer('Passer cet appareil en mode consultation ? La saisie sera masquée, et « Mettre à jour » remplacera les fiches par celles du PC.', 'Passer en consultation'))) return;
     await db.definirReglage('role', consultation ? 'principal' : 'consultation');
     rendre();
   };
+  // Mise à jour par lien Dropbox : téléchargement direct, sans passer par l'app Fichiers
+  const majParLien = async lien => {
+    const r = await demander('Mot de passe de publication', [{ nom: 'mdp', libelle: 'Mot de passe choisi sur le PC', type: 'password', requis: true }], 'Mettre à jour');
+    if (!r) return;
+    toast('Téléchargement depuis Dropbox…');
+    let f;
+    try { f = await telechargerDropbox(lien); }
+    catch (err) { toast(err.message); return; }
+    toast('Déchiffrement en cours…');
+    try { const d = await importerPublication(f, r.mdp); toast(`Mis à jour : publication du ${dateFr(d)}`); aller('#/'); }
+    catch (err) { toast(err.message); }
+  };
+  const bml = $('#maj-lien');
+  if (bml) bml.onclick = () => majParLien(lienDbx);
+  const bcl = $('#changer-lien');
+  if (bcl) bcl.onclick = async () => { await db.definirReglage('lienDropbox', ''); pageSauvegarde(); };
+  const bel = $('#enreg-lien');
+  if (bel) bel.onclick = async () => {
+    const l = $('#lien-dbx').value.trim();
+    try { lienDirectDropbox(l); } catch (err) { toast(err.message); return; }
+    await db.definirReglage('lienDropbox', l);
+    majParLien(l);
+  };
+
   const mp = $('#maj-pc');
   if (mp) mp.onchange = async e => {
     const f = e.target.files[0];
@@ -1235,6 +1512,9 @@ async function pageSauvegarde() {
 
   const bsv = $('#sauver');
   if (bsv) bsv.onclick = async () => {
+    // PC : on obtient le dossier (et l'autorisation d'écrire) pendant le clic, avant le mot de passe
+    const dossier = await obtenirDossierSauvegarde();
+    if (dossier === 'annule') return;
     const r = await demander('Mot de passe de la sauvegarde', [{ nom: 'mdp', libelle: 'Mot de passe (8 caractères minimum)', type: 'password', requis: true }, { nom: 'mdp2', libelle: 'Confirmer le mot de passe', type: 'password', requis: true }], 'Chiffrer et enregistrer');
     if (!r) return;
     if (r.mdp.length < 8) { toast('Mot de passe trop court'); return; }
@@ -1242,6 +1522,13 @@ async function pageSauvegarde() {
     toast('Chiffrement en cours…');
     try {
       const fichier = await creerSauvegarde(r.mdp);
+      if (dossier) {
+        await ecrireDansDossier(dossier, fichier);
+        await db.definirReglage('derniereSauvegarde', new Date().toISOString());
+        toast(`Sauvegarde enregistrée : ${dossier.name}\\${fichier.name}`);
+        pageSauvegarde();
+        return;
+      }
       // iOS exige un toucher récent pour ouvrir la feuille de partage : on propose un bouton dédié.
       const d = $('#dialogue');
       d.innerHTML = `<form method="dialog" class="boite"><h3>Sauvegarde prête</h3><p>${esc(fichier.name)} · ${(fichier.size / 1048576).toFixed(1)} Mo</p>
@@ -1336,7 +1623,7 @@ async function migrerFrequences() {
   }
   await db.definirReglage('migrationFrequences', true);
 }
-migrerCentres().then(migrerFrequences).catch(console.error).finally(rendre);
+migrerCentres().then(migrerFrequences).then(nettoyerBrouillons).catch(console.error).finally(rendre);
 db.demanderPersistance();
 if ('serviceWorker' in navigator) {
   // Vérifie une nouvelle version à chaque ouverture ; quand elle est installée, la page se recharge une fois toute seule.

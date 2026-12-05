@@ -60,6 +60,10 @@ export const SCHEMAS = {
       { k: 'objet', l: 'Objet', t: 'text', aide: 'ex. traitement de fond, suite opératoire…' },
       { k: 'validite', l: 'Valable jusqu’au', t: 'date' },
       { k: 'renouvelable', l: 'Renouvelable', t: 'bool' },
+      { k: 'bioIntitule', l: 'Examens à faire (ordonnance de biologie ou d’imagerie)', t: 'text', aide: 'ex. Bilan sanguin : NFS, créatinine, HbA1c (laisser vide s’il n’y en a pas)' },
+      { k: 'bioRythme', l: 'Rythme des examens', t: 'select', options: ['', 'Une seule fois', 'Toutes les semaines', 'Tous les mois', 'Tous les 2 mois', 'Tous les 3 mois', 'Tous les 6 mois', 'Tous les ans'] },
+      { k: 'bioNombre', l: 'Nombre d’examens prévus', t: 'number', aide: 'ex. 12 pour un bilan par mois pendant un an' },
+      { k: 'bioFin', l: 'Ou jusqu’au', t: 'date', aide: 'si l’ordonnance indique une date ou une durée plutôt qu’un nombre' },
       { k: 'notes', l: 'Notes', t: 'textarea' }
     ]
   },
