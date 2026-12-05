@@ -24,6 +24,14 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Médicaments à plusieurs dosages et relecture (version 29)
+
+- Un médicament de ta liste n'est proposé que s'il a le même dosage que la ligne lue (Ozempic 0,25 mg n'est plus pris pour Ozempic 1 mg). « 0,50 » et « 0,5 » sont reconnus comme identiques ; le nombre de stylos ou de boîtes n'est plus pris pour un dosage.
+- « … pendant 4 semaines PUIS … » : le médicament suivant commence le lendemain de la fin du précédent.
+- Posologies nettoyées : « + 4 AIG », « 1 Boîte. », « 1 dose | fois » ; la posologie qui suit une ligne de quantité n'est plus perdue (Humalog).
+- Le nom en tête de ligne prime sur la mention entre parenthèses (UVEDOSE n'est plus pris pour une autre vitamine).
+- Bouton « Relire l'ordonnance » dans « Examens à faire » : met à jour la date, le délai (« dans 6 mois ») et la liste des analyses d'une ordonnance déjà enregistrée.
+
 ## Dates impossibles et ordonnances de biologie (version 28)
 
 - Une date d'ordonnance de plus de 5 ans, dans le futur, ou égale à ta date de naissance est signalée : bandeau sur la fiche, alerte sur l'accueil, et aucune échéance d'examen n'est calculée à partir d'elle.

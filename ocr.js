@@ -171,14 +171,21 @@ export function extrairePropositions(lignesBrutes) {
   const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/))
     .map(l => nettoyer(l.replace(RE_NUMERO, ''))).filter(l => l.length > 2);
   const blocs = [];
-  let courant = null;
-  for (const l of lignes) {
+  let courant = null, puis = false;
+  for (const l0 of lignes) {
+    // « 1 dose | fois » : la barre est un « 1 » mal lu
+    const l = l0.replace(/\s\|\s(?=fois\b)/gi, ' 1 ');
+    // « PUIS » seul : le médicament suivant prend la suite du précédent
+    if (/^puis\b[^a-z]*$/i.test(l)) { puis = true; courant = null; continue; }
+    // « 1 Boîte. », « 1 conditionnement » : quantité à délivrer, sans intérêt pour la prise, on l'ignore sans couper le bloc
+    if (courant && /^\d+\s*(bo[iî]tes?|conditionnements?|flacons?|stylos?|unit[ée]s? de vente)\.?\s*[^a-z]*$/i.test(l)) continue;
     const parenOuverte = courant && (courant.brut.match(/\(/g) || []).length > (courant.brut.match(/\)/g) || []).length;
     const parenOrpheline = /\)\s*$/.test(l) && !/\(/.test(l); // « BISOPROLOL CRISTERS) » : la parenthèse ouvrante a été perdue
     if (courant && !courant.posoLignes.length && (parenOuverte || parenOrpheline || /^\(/.test(l)) && suiteDeNom(l)) {
       courant.brut += ' ' + (parenOrpheline && !parenOuverte ? '(' + l : l); // nom coupé sur deux lignes
     } else if (debutMedicament(l)) {
-      courant = { brut: l, posoLignes: [] };
+      courant = { brut: l, posoLignes: [], apres: puis };
+      puis = false;
       blocs.push(courant);
     } else if (courant && /[a-zà-ÿ]{3,}/.test(l) && RE_POSO_REELLE.test(l) && courant.posoLignes.join(' ').length < 220) {
       courant.posoLignes.push(l);            // ligne de posologie (« Prendre 1 comprimé le matin… »)
@@ -188,7 +195,8 @@ export function extrairePropositions(lignesBrutes) {
   }
   const res = [];
   for (const b of blocs) {
-    const d = decouper(b.brut);
+    // « OZEMPIC 0,25MG STYLO SC 1 + 4 AIG » : les aiguilles fournies ne font partie ni du nom ni de la posologie
+    const d = decouper(b.brut.replace(/\s*\+\s*\d+\s*aig\w*\.?/i, ''));
     let poso = [d.posologie, ...b.posoLignes].filter(Boolean).join(' ');
     const t = poso.replace(/\s+/g, ' ').replace(/^[^\wÀ-ÿ]+/, '').trim().split(' ');
     while (t.length && !/[a-zà-ÿ]{2,}/.test(t[t.length - 1])) t.pop();
@@ -196,7 +204,9 @@ export function extrairePropositions(lignesBrutes) {
     // une vraie ligne de médicament a un dosage dans le nom ou une posologie reconnaissable
     const aDosage = /\d/.test(d.nom) && /\b(mg|g|µg|ug|mcg|ml|ui|u|%|unit)/i.test(d.nom + ' ' + b.brut);
     if (!aDosage && !RE_POSO_REELLE.test(poso)) continue;
-    const p = { ligne: b.brut, nom: d.nom, dci: d.dci, posologie: poso };
+    poso = poso.replace(/^QUI\b(?=\s+(le|au|à|a)\b)/, '2UI'); // « 2UI » lu « QUI » par l'OCR
+    poso = poso.replace(/\b(dose|comprimés?|gélules?|ampoules?|sachets?|injections?)\s+fois\b/i, '$1 1 fois'); // « 1 dose | fois » : le « 1 » perdu
+    const p = { ligne: b.brut, nom: d.nom, dci: d.dci, posologie: poso, apres: !!b.apres };
     p.duree = lireDuree(p.posologie);
     res.push(p);
   }
