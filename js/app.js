@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { extraireRenouvellement, estAnalyse, lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '28';
+export const VERSION_APP = '29';
 const DATE_VERSION = '05/12/2026';
 
 const vue = $('#vue');
@@ -686,7 +686,7 @@ async function pageVoir(type, id) {
     const remplacante = o.remplaceePar && O[o.remplaceePar];
     const docsOrdo = await db.documentsDe('ordonnances', id);
     const bandeauDate = dateDouteuse(o.date) ? `<aside class="bandeau alerte-annonce"><p>La date de cette ordonnance (<b>${esc(dateFr(o.date))}</b>) n’est pas plausible${dateNaissanceConnue && o.date === dateNaissanceConnue ? ' : c’est ta date de naissance' : ' : c’est sans doute une date de naissance lue par erreur'}.</p>
-      <div class="actions gauche edition">${docsOrdo.length ? `<button class="btn petit" id="relire-date">Relire la date sur le document</button>` : ''}<a class="btn secondaire petit" href="#/modifier/ordonnances/${esc(id)}">Corriger à la main</a></div></aside>` : '';
+      <div class="actions gauche edition">${docsOrdo.length ? `<button class="btn petit" data-relire>Relire la date sur le document</button>` : ''}<a class="btn secondaire petit" href="#/modifier/ordonnances/${esc(id)}">Corriger à la main</a></div></aside>` : '';
     const bandeaux = bandeauDate + (remplacante ? `<aside class="bandeau remplace">Remplacée par l’<a href="#/voir/ordonnances/${esc(remplacante.id)}">ordonnance du ${esc(dateFr(remplacante.date))}</a> : ses médicaments ne sont plus dans ta liste.</aside>` : '')
       + (rem.ts.length ? `<aside class="bandeau alerte-annonce edition"><p>L’ordonnance du ${esc(listeDates(rem.ordos))} du même médecin a encore <b>${rem.ts.length} médicament${rem.ts.length > 1 ? 's' : ''} en cours</b>. Si celle-ci la remplace, ces médicaments s’arrêteront le ${esc(dateFr(ajouterJours(o.date, -1)))}.</p>
           <button class="btn petit" data-remplacer="${esc(id)}">Cette ordonnance remplace la précédente</button></aside>` : '')
@@ -722,6 +722,7 @@ async function pageVoir(type, id) {
         const plan = planBio(o, d.examens);
         if (!plan) return '';
         const pct = Math.round(100 * plan.faits / plan.total);
+        const relire = docsOrdo.length && !plan.faits ? `<p class="edition"><button class="lien" data-relire>Relire l’ordonnance</button> pour mettre à jour la date, le délai (« dans 6 mois ») et la liste des analyses.</p>` : '';
         return `<section class="groupe"><h2>Examens à faire</h2><article class="carte suivi-bio">
           <p><b>${esc(plan.intitule)}</b></p>
           <p class="discret">${esc(plan.rythme)}${plan.total > 1 ? `, ${plan.total} fois` : ''}${plan.depart > o.date ? `, à faire vers le ${esc(dateFr(plan.depart))}` : ` à partir du ${esc(dateFr(o.date))}`}</p>
@@ -729,7 +730,7 @@ async function pageVoir(type, id) {
           <p><b>${plan.faits}</b> réalisé${plan.faits > 1 ? 's' : ''} sur <b>${plan.total}</b>${plan.prevus ? `, ${plan.prevus} déjà prévu${plan.prevus > 1 ? 's' : ''}` : ''}</p>
           ${plan.douteux ? '<p class="alerte-annonce">Date de l’ordonnance à vérifier : aucune échéance n’est calculée tant qu’elle n’est pas corrigée.</p>' : plan.termine ? '<p class="ok-annonce">Tous les examens de cette ordonnance sont faits.</p>'
             : plan.prochaine ? `<p class="${plan.retard ? 'alerte-annonce' : ''}">Prochain examen ${plan.retard ? 'prévu depuis le' : 'prévu vers le'} <b>${esc(dateFr(plan.prochaine))}</b></p>
-              <a class="btn edition" href="#/modifier/examens/nouveau?ordonnanceId=${esc(id)}&prescripteurId=${esc(o.medecinId || '')}&date=${esc(plan.prochaine)}&intitule=${encodeURIComponent(plan.intitule)}&type=${encodeURIComponent(typeBio(plan.intitule))}">${ico('ajouter')} Ajouter l’examen prévu</a>` : ''}
+              ${relire}<a class="btn edition" href="#/modifier/examens/nouveau?ordonnanceId=${esc(id)}&prescripteurId=${esc(o.medecinId || '')}&date=${esc(plan.prochaine)}&intitule=${encodeURIComponent(plan.intitule)}&type=${encodeURIComponent(typeBio(plan.intitule))}">${ico('ajouter')} Ajouter l’examen prévu</a>` : ''}
         </article></section>`;
       })()}
       ${await blocDocuments('ordonnances', id, { lecture: true })}`;
@@ -779,8 +780,7 @@ async function pageVoir(type, id) {
     toast('L’ancienne ordonnance est remplacée');
     recharger();
   }));
-  const brd = $('#relire-date');
-  if (brd) brd.onclick = async () => {
+  $$('[data-relire]').forEach(brd => brd.onclick = async () => {
     brd.disabled = true; brd.textContent = 'Lecture du document…';
     try {
       const docs = await db.documentsDe('ordonnances', id);
@@ -788,18 +788,18 @@ async function pageVoir(type, id) {
       const lignes = doc.mime === 'application/pdf' ? await lirePdf(doc.blob, null) : await lireImage(doc.blob, null);
       const ent = extraireEntete(lignes, [...(lignes.entete || []), ...(lignes.brutes || [])]);
       if (ent.naissance) { await db.definirReglage('dateNaissance', ent.naissance); dateNaissanceConnue = ent.naissance; }
-      if (!ent.date || dateDouteuse(ent.date)) { toast('Je n’ai pas trouvé de date plausible sur le document : corrige-la à la main.'); recharger(); return; }
       const ord = await db.lire('ordonnances', id);
-      ord.date = ent.date;
+      if (ent.date && !dateDouteuse(ent.date)) ord.date = ent.date;
+      else if (dateDouteuse(ord.date)) { toast('Je n’ai pas trouvé de date plausible sur le document : corrige-la à la main.'); recharger(); return; }
       const bio = extraireRenouvellement(lignes.brutes && lignes.brutes.length ? lignes.brutes : lignes);
       if (ord.bioIntitule && bio.intitule) ord.bioIntitule = bio.intitule;
       if (ord.bioIntitule && bio.delai) ord.bioDebut = dateApresDelai(ord.date, bio.delai);
       else if (ord.bioDebut && dateDouteuse(ord.bioDebut)) ord.bioDebut = '';
       await db.enregistrer('ordonnances', ord);
-      toast(`Date corrigée : ${dateFr(ord.date)}${ord.bioDebut ? `, examen à faire vers le ${dateFr(ord.bioDebut)}` : ''}`);
+      toast(`Ordonnance du ${dateFr(ord.date)}${ord.bioDebut ? `, examen à faire vers le ${dateFr(ord.bioDebut)}` : ''}`);
     } catch (e) { toast('Lecture impossible : ' + e.message); }
     recharger();
-  };
+  });
   $$('[data-arreter-ordo]').forEach(b => b.addEventListener('click', async () => {
     const r = await demander('Arrêter les médicaments de cette ordonnance', [{ nom: 'date', libelle: 'Dernier jour de prise', type: 'date', requis: true, valeur: ajouterJours(aujourdhui(), -1) }], 'Arrêter');
     if (!r || !r.date) return;
@@ -1015,7 +1015,10 @@ async function chargerIndexBdpm() {
 }
 
 const jetons = t => db.normaliser(t).split(/[^a-z0-9]+/).filter(x => x.length >= 2);
-const nombres = t => (db.normaliser(t).replace(/(\d)\s+(000)/g, '$1$2').match(/\d+(?:[.,]\d+)?/g) || []).map(x => x.replace(',', '.'));
+// dosages seulement (nombre suivi d'une unité) : « OZEMPIC 0,25MG STYLO SC 1 » donne 0.25, pas le « 1 » du conditionnement
+const dosages = t => [...db.normaliser(t).replace(/(\d)\s+(000)/g, '$1$2').matchAll(/(\d+(?:[.,]\d+)?)\s*(mg|g|µg|ug|mcg|microgrammes?|ml|ui|u|unites?|%)(?![a-z])/g)].map(x => String(parseFloat(x[1].replace(',', '.'))));
+// nombres d'un libellé, normalisés : « 0,50 » et « 0,5 » donnent tous deux « 0.5 »
+const nombres = t => (db.normaliser(t).replace(/(\d)\s+(000)/g, '$1$2').match(/\d+(?:[.,]\d+)?/g) || []).map(x => String(parseFloat(x.replace(',', '.'))));
 
 // Rapproche une ligne lue d'un médicament : d'abord ta liste, puis la base publique
 async function rapprocher(p, meds) {
@@ -1026,7 +1029,10 @@ async function rapprocher(p, meds) {
   p.existant = null; p.candidats = []; p.statut = 'absent'; p.correction = '';
   if (cle.length < 3) return p;
   const premierMot = m => db.normaliser(m.nom).split(/\s+/)[0];
-  p.existant = meds.find(m => premierMot(m) === cle || (cleParen.length >= 4 && premierMot(m) === cleParen)) || null;
+  // un médicament de ta liste ne convient que s'il a le même dosage (Ozempic 0,25 mg n'est pas Ozempic 1 mg)
+  const nbL = dosages(p.nom);
+  const memeNom = meds.filter(m => premierMot(m) === cle || (cleParen.length >= 4 && premierMot(m) === cleParen));
+  p.existant = (nbL.length ? memeNom.find(m => { const nm = dosages(`${m.nom} ${m.dosage || ''}`); return nm.length && nm.every(n => nbL.includes(n)); }) : memeNom[0]) || null;
   const index = await chargerIndexBdpm();
   // clés de recherche : le nom (souvent la molécule) et la mention entre parenthèses (souvent la marque)
   const cles = [];
@@ -1045,19 +1051,22 @@ async function rapprocher(p, meds) {
   }
   if (!cles.length) return p;
   const tous = [...new Set(cles.flatMap(k => index.get(k)))];
-  const nbLigne = nombres(p.nom), motsLigne = [...new Set([...mots, ...motsParen])].filter(m => !/^\d/.test(m) && m.length >= 3);
+  const nbLigne = dosages(p.nom).length ? dosages(p.nom) : nombres(p.nom), motsLigne = [...new Set([...mots, ...motsParen])].filter(m => !/^\d/.test(m) && m.length >= 3);
   const notes = tous.map(r => {
     const tr = jetons(r.nom), nr = nombres(r.nom);
     let score = 0;
     for (const m of motsLigne) if (tr.some(t => t.startsWith(m) || m.startsWith(t))) score += 1;
     for (const n of nbLigne) if (nr.includes(n)) score += 2;
-    if (cleParen && index.has(cleParen) && cleParen !== cle && tr[0] === cleParen) score += 2; // marque précisée entre parenthèses
+    if (cleParen && index.has(cleParen) && cleParen !== cle && !index.has(cle) && tr[0] === cleParen) score += 2; // marque précisée entre parenthèses
+    if (index.has(cle) && tr[0] === cle) score += 3; // le nom écrit en tête de ligne est une spécialité connue : il prime
     if (/non commercialis/i.test(r.etat || '')) score -= 3;
     return { r, score };
   }).sort((a, b) => b.score - a.score);
   p.candidats = notes.slice(0, 6).map(x => x.r);
   const dosagesDifferents = new Set(p.candidats.map(c => nombres(c.nom).join('/'))).size > 1;
-  p.statut = p.correction ? 'proche'
+  // trouvé seulement grâce à la parenthèse (« (Vitamine D3) ») et pas par le nom : à vérifier
+  const parNom = cles.includes(cle) || (p.correction && cles[0] && cles[0] !== cleParen);
+  p.statut = p.correction || !parNom ? 'proche'
     : nbLigne.length ? (nombres(p.candidats[0].nom).some(n => nbLigne.includes(n)) ? 'sur' : 'proche')
     : (dosagesDifferents ? 'proche' : 'sur'); // pas de dosage écrit et plusieurs dosages existent : à vérifier
   return p;
@@ -1213,9 +1222,15 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
     brouillon = null;
     await appliquerEntete();
     let n = 0;
+    const finParIndex = {};
     for (const art of $$('.proposition')) {
       if (!art.querySelector('[name="garder"]').checked) continue;
-      const p = props[+art.dataset.i];
+      const iProp = +art.dataset.i;
+      const p = props[iProp];
+      // « … pendant 4 semaines PUIS … » : le traitement suivant commence le lendemain de la fin du précédent
+      const debutT = p.apres && finParIndex[iProp - 1] ? ajouterJours(finParIndex[iProp - 1], 1) : ord.date;
+      const finT = ajouterDuree(debutT, p.duree);
+      finParIndex[iProp] = finT;
       const [genre, val] = art.querySelector('[name="choix"]').value.split(/:(.*)/s);
       let medicamentId;
       if (genre === 'm') medicamentId = val;
@@ -1234,7 +1249,7 @@ async function afficherPropositions(ord, lignes, doc, texteBrut) {
         ancien.fin = ajouterJours(ord.date, -1); await db.enregistrer('traitements', ancien);
       }
       await db.enregistrer('traitements', {
-        medicamentId, ordonnanceId, debut: ord.date, fin: ajouterDuree(ord.date, p.duree),
+        medicamentId, ordonnanceId, debut: debutT, fin: finT, apresPrecedent: !!p.apres,
         posologie: art.querySelector('[name="posologie"]').value.trim(),
         frequence: art.querySelector('[name="frequence"]').value, intervalle: devinerIntervalle(p.posologie),
         moments: (() => { const fr = art.querySelector('[name="frequence"]').value; if (fr === 'besoin') return ['besoin']; const m = $$('[name="moments"]:checked', art).map(x => x.value).filter(x => x !== 'besoin'); return m.length ? m : ['matin']; })()
