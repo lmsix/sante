@@ -281,7 +281,8 @@ export function extraireEntete(lignesBrutes, complet = null) {
   const texteComplet = complet ? complet.join('\n') : texte;
   // Téléphone : « Tél » puis 10 chiffres, en tolérant les séparateurs abîmés (« 01,77,45 67 60 »)
   const RE_TEL = /T[ée]l(?:[ée]phone)?[^0-9\n]{0,6}((?:\+33|0)\s?[1-9](?:[^0-9\n]{0,3}\d){8})/i;
-  const t = texte.match(RE_TEL) || texteComplet.match(RE_TEL);
+  // « Tél : 01 42… », sinon un numéro seul en en-tête (« 01.42.25.62.51 »)
+  const t = texte.match(RE_TEL) || texteComplet.match(RE_TEL) || texte.match(/(?:^|[^\d])((?:\+33\s?|0)[1-9](?:[ .\-]?\d{2}){4})(?!\d)/m);
   if (t) res.telephone = t[1].replace(/^\+33\s?/, '0').replace(/\D/g, '').replace(/(\d{2})(?=\d)/g, '$1 ').trim();
   // Adresse : la rue, puis le code postal et la ville qui la suivent (pas ceux du tampon de la pharmacie)
   const RE_RUE = /\b\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|all[ée]e|chemin|impasse|quai|cours|route|square|villa|rond-point)\s+[A-Za-zÀ-ÿ'’\- ]{2,40}/i;
@@ -332,10 +333,11 @@ export function extraireEntete(lignesBrutes, complet = null) {
     return '';
   };
   const num = x => `${x[3]}-${x[2].padStart(2, '0')}-${x[1].padStart(2, '0')}`;
-  const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+  // mois en toutes lettres ou abrégés : « 19 nov. 2026 », « 2 sept 2026 », « 1er décembre 2026 »
+  const moisNum = m => m.startsWith('juin') ? 6 : m.startsWith('juil') ? 7 : ['jan', 'fev', 'mar', 'avr', 'mai', 'jui', 'jui', 'aou', 'sep', 'oct', 'nov', 'dec'].indexOf(m.slice(0, 3)) + 1;
   const sa = x => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  const RE_LONG = /\ble\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*(\d{1,2})(?:er)?\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\s+(\d{4})/g;
-  const lng = x => `${x[3]}-${String(MOIS.indexOf(x[2]) + 1).padStart(2, '0')}-${x[1].padStart(2, '0')}`;
+  const RE_LONG = /\ble\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*(\d{1,2})(?:er)?\s+(janv(?:ier)?|fevr?(?:ier)?|mars|avr(?:il)?|mai|juin|juil(?:let)?|aout|sept?(?:embre)?|oct(?:obre)?|nov(?:embre)?|dec(?:embre)?)\.?\s+(\d{4})/g;
+  const lng = x => `${x[3]}-${String(moisNum(x[2])).padStart(2, '0')}-${x[1].padStart(2, '0')}`;
   const trouve = chercher(texte, /\ble\s+(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/gi, num)
     || chercher(sa(texte), RE_LONG, lng)
     || chercher(texte, /\b(\d{2})\/(\d{2})\/(20\d{2})\b/g, num)
@@ -343,6 +345,8 @@ export function extraireEntete(lignesBrutes, complet = null) {
     || chercher(sa(texteComplet), RE_LONG, lng)
     || chercher(texteComplet, /,\s*(\d{2})\/(\d{2})\/(20\d{2})\b/g, num);
   if (trouve) { res.date = trouve; res.dateSure = true; }
+  const nai = texteComplet.match(/n[ée]e?\s*(?:\(e\))?\s*le\s*:?\s*(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/i) || texteComplet.match(/(?:date de naissance|ddn)\s*:?\s*(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/i);
+  if (nai) res.naissance = num(nai);
   if (!res.date) {
     // Dernier recours (date sous un tampon) : la plus ancienne date récente du document, à vérifier
     const aujourdhuiIso = new Date().toISOString().slice(0, 10);
@@ -378,14 +382,44 @@ export function lignesDepuisItems(items) {
 }
 
 // Ordonnance d'examens : « Bilan sanguin… à renouveler tous les mois pendant 1 an », « AR 11 fois », « QSP 1 an »
-const MOTS_ANALYSES = /\b(bilan|nfs|num[ée]ration|ionogramme|cr[ée]atinin|glyc[ée]mie|hba1c|h[ée]moglobine glyqu|tsh|t4|ferritine|cholest|triglyc|lipidique|cr[ée]atinine|ur[ée]e|transaminases|asat|alat|gamma|crp|vs\b|inr|tp\b|plaquettes|vitamine d|25.?oh|psa|albumin|microalbumin|ecbu|prise de sang|bilan h[ée]patique|bilan r[ée]nal|kali[ée]mie|natr[ée]mie|ac\.? urique|radiographie|[ée]chographie|scanner|irm|mammographie|doppler|holter|ecg)\b/i;
+const MOTS_ANALYSES = /\b(bilan|nfs|num[ée]ration|i?onogramme|tonogramme|cr[ée]atinin|glyc[ée]mie|hba1c|h[ée]moglobine glyqu|tsh|t4|ferritine|cholest|triglyc|lipidique|cr[ée]atinine|ur[ée]e|transaminases|asat|alat|gamma|crp|vs\b|inr|tp\b|plaquettes|vitamine d|25.?oh|psa|albumin|microalbumin|ecbu|prise de sang|bilan h[ée]patique|bilan r[ée]nal|kali[ée]mie|natr[ée]mie|ac\.? urique|radiographie|[ée]chographie|scanner|irm|mammographie|doppler|holter|ecg)\b/i;
+
+// Ligne d'examen (et pas de médicament) : un mot d'analyse et aucun chiffre de dosage
+export const estAnalyse = l => MOTS_ANALYSES.test(l) && !/\d/.test(l);
 
 export function extraireRenouvellement(lignesBrutes) {
   const lignes = (Array.isArray(lignesBrutes) ? lignesBrutes : String(lignesBrutes).split(/\r?\n/)).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const texte = sansAccents(lignes.join('\n'));
-  const res = { intitule: '', rythme: '', nombre: '', dureeMois: 0, trouve: false };
+  const res = { intitule: '', rythme: '', nombre: '', dureeMois: 0, delai: null, trouve: false };
   const analyses = lignes.filter(l => MOTS_ANALYSES.test(l) && l.length < 200 && !/r[ée]sultat|valeurs? de r[ée]f|\.{4}|\||demande n|objectif|cible|risque|[ée]dit[ée] le/i.test(l));
-  if (analyses.length) res.intitule = analyses.slice(0, 3).join(' ; ').replace(/^[^A-Za-zÀ-ÿ]+/, '').slice(0, 180);
+  // Ordonnance bizone (ALD) : les examens sont les lignes sous « (AFFECTION EXONERANTE) » ou « (MALADIES INTERCURRENTES) »
+  const bloc = [];
+  if (analyses.length) {
+    let dedans = false;
+    for (const l of lignes) {
+      const n = sansAccents(l);
+      if (/\((affection exonerante|maladies intercurrentes)\)/.test(n)) { dedans = true; continue; }
+      if (/^prescriptions?\b|membre d.une a\.?g\.?a|reglement des honoraires/.test(n)) { dedans = false; continue; }
+      if (!dedans) continue;
+      const lettres = (l.match(/[A-Za-zÀ-ÿ]/g) || []).length;
+      if (lettres >= 6 && lettres / l.length > 0.6) bloc.push(l.replace(/^Tonogramme/, 'Ionogramme'));
+    }
+  }
+  // « Ordonnance de biologie » / « Faire pratiquer » : toutes les lignes qui suivent, jusqu'au pied de page
+  const bloc2 = [];
+  if (!bloc.length && analyses.length) {
+    let dedans = false;
+    for (const l of lignes) {
+      const n = sansAccents(l);
+      if (!dedans) { if (/^(ordonnance de biologie|faire pratiquer|bilan biologique a realiser|examens? a realiser)/.test(n)) { dedans = true; const reste = l.replace(/^[^:]*?(ordonnance de biologie|faire pratiquer)\s*:?/i, '').trim(); if (/[A-Za-z]{4}/.test(reste) && MOTS_ANALYSES.test(reste)) bloc2.push(reste); } continue; }
+      if (/^(membre d|signe|le reglement|en cas d.urgence|\d\/\d$|page \d)/.test(n)) break;
+      const lettres = (l.match(/[A-Za-zÀ-ÿ]/g) || []).length;
+      if (/renouvel|\bar\b\s*\d|tous les|toutes les|chaque|pendant|\bqsp\b/.test(n)) continue;
+      if (lettres >= 3 && lettres / l.length > 0.5) bloc2.push(l);
+    }
+  }
+  const choisies = bloc.length ? bloc : bloc2.length >= analyses.length ? bloc2 : analyses;
+  if (choisies.length) res.intitule = choisies.slice(0, 40).map(l => l.replace(/\s*\b(?:dans|d'ici|sous)\s+(?:\d{1,2}|un|une|deux|trois|six)\s*(?:jours?|semaines?|mois|ans?)\b\.?/i, '').trim()).filter(Boolean).join(' ; ').replace(/^[^A-Za-zÀ-ÿ]+/, '').slice(0, 600);
   const rythmes = [[/toutes les semaines|chaque semaine|hebdomadaire|1 fois par semaine/, 'Toutes les semaines'], [/tous les 2 mois|tous les deux mois|bimestriel/, 'Tous les 2 mois'],
     [/tous les 3 mois|tous les trois mois|trimestriel/, 'Tous les 3 mois'], [/tous les 6 mois|tous les six mois|semestriel/, 'Tous les 6 mois'],
     [/tous les ans|annuel/, 'Tous les ans'], [/tous les mois|chaque mois|mensuel|1 fois par mois|une fois par mois/, 'Tous les mois']];
@@ -398,6 +432,13 @@ export function extraireRenouvellement(lignesBrutes) {
     const pas = { 'Toutes les semaines': 0.25, 'Tous les mois': 1, 'Tous les 2 mois': 2, 'Tous les 3 mois': 3, 'Tous les 6 mois': 6, 'Tous les ans': 12 }[res.rythme];
     if (pas) res.nombre = String(Math.max(1, Math.round(res.dureeMois / pas)));
   }
+  // Délai avant le premier examen : « dans 6 mois », « à faire dans 15 jours », « à 3 mois », « dans 1 an »
+  const del = texte.match(/\b(?:dans|d'ici|sous)\s+(\d{1,2}|un|une|deux|trois|six)\s*(jours?|semaines?|mois|ans?)\b/) || texte.match(/\b(?:pratiquer|faire|realiser|controle|bilan)\s+a\s+(\d{1,2})\s*(jours?|semaines?|mois|ans?)\b/);
+  if (del) {
+    const n = ({ un: 1, une: 1, deux: 2, trois: 3, six: 6 })[del[1]] || parseInt(del[1], 10);
+    res.delai = { n, unite: /^jour/.test(del[2]) ? 'jours' : /^semaine/.test(del[2]) ? 'semaines' : /^an/.test(del[2]) ? 'ans' : 'mois' };
+  }
+  res.explicite = !!(res.rythme || res.nombre || res.delai); // mention de rythme, de renouvellement ou de délai
   res.trouve = !!(res.intitule && (res.rythme || res.nombre));
   if (res.intitule && !res.rythme && !res.nombre) { res.rythme = 'Une seule fois'; res.nombre = '1'; res.trouve = true; }
   return res;

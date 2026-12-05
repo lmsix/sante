@@ -24,6 +24,26 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Dates impossibles et ordonnances de biologie (version 28)
+
+- Une date d'ordonnance de plus de 5 ans, dans le futur, ou égale à ta date de naissance est signalée : bandeau sur la fiche, alerte sur l'accueil, et aucune échéance d'examen n'est calculée à partir d'elle.
+- « Relire la date sur le document » relit le PDF ou la photo de l'ordonnance et corrige la date (et le délai « dans N mois »).
+- À l'import, une date impossible demande confirmation avant d'être enregistrée. La date de naissance lue sur une ordonnance est retenue pour être reconnue ensuite.
+- Dates écrites en abrégé comprises (« Le 19 nov. 2026 »). Numéro de téléphone sans « Tél » reconnu (« 01.42.25.62.51 »).
+- Ordonnance de biologie : toutes les analyses listées sont reprises, l'intitulé ne garde plus « dans 11 mois », et une ligne de bilan n'est plus prise pour un médicament. L'accueil affiche un intitulé court (« BILAN… (+ 25 analyses) »).
+
+## Ordonnances de biologie « dans 6 mois » (version 27)
+
+- Nouveau champ « Premier examen à faire vers le ». À la lecture, « Faire pratiquer dans 6 mois », « dans 15 jours », « à 3 mois »… le remplit à partir de la date de l'ordonnance ; le suivi, l'accueil et le bouton « Ajouter l'examen prévu » partent de cette date.
+- Sur les ordonnances bizones (ALD), les examens sont lus sous « (AFFECTION EXONERANTE) » et « (MALADIES INTERCURRENTES) ».
+- Une ordonnance d'examens ne propose plus de remplacer une ordonnance de médicaments.
+- Sur une ordonnance de médicaments, la partie « Examens prescrits » n'est plus cochée d'office à cause d'un simple mot comme « glycémies ».
+
+## Remplacement d'ordonnance, suite (version 26)
+
+- Le « même médecin » est reconnu même si l'import a créé deux fiches pour lui (même nom écrit différemment, ou même RPPS).
+- Sur toute ordonnance dont des médicaments sont en cours, un bouton « Je ne prends plus les médicaments de cette ordonnance » les arrête à la date choisie.
+
 ## Nouvelle ordonnance du même médecin (version 25)
 
 - Quand une ordonnance est lue et que le même médecin avait une ordonnance plus ancienne dont des médicaments sont encore en cours, l'app demande si la nouvelle la remplace. Si oui, les anciens médicaments s'arrêtent la veille de la nouvelle ordonnance.
