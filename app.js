@@ -2,11 +2,11 @@ import * as db from './db.js';
 import { SCHEMAS, MOMENTS, FREQUENCES, CHAMPS_URGENCE, ANALYSES } from './schemas.js';
 import { lireCompteRendu } from './labo.js';
 import { $, $$, esc, aujourdhui, ajouterJours, dateFr, joursEntre, nombre, titreCase, compresserImage, urlBlob, oublierUrl, toast, confirmer, demander } from './outils.js';
-import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi, dossierPossible, obtenirDossierSauvegarde, ecrireDansDossier } from './sauvegarde.js';
+import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication, importerPublication, obtenirPoignee, ecrirePoignee, oublierFichierChoisi, dossierPossible, obtenirDossierSauvegarde, obtenirDossierPublication, ecrireDansDossier } from './sauvegarde.js';
 import { extraireRenouvellement, estAnalyse, lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '30';
+export const VERSION_APP = '32';
 const DATE_VERSION = '05/12/2026';
 
 const vue = $('#vue');
@@ -1527,6 +1527,7 @@ async function pageSauvegarde() {
   const poignee = await db.reglage('fichierPublication');
   const lienDbx = await db.reglage('lienDropbox');
   const dossierSauv = await db.reglage('dossierSauvegarde');
+  const dossierPub = await db.reglage('dossierPublication');
   vue.innerHTML = `${entete(consultation ? 'Mise à jour et réglages' : 'Publication et réglages', { retour: '#/plus' })}
     ${consultation ? `<section class="carte"><h2>Mettre à jour depuis le PC</h2>
       <p>${publieLe ? `Données actuelles : publication du PC du <b>${esc(dateFr(publieLe))}</b>.` : 'Aucune donnée reçue du PC pour l’instant.'}</p>
@@ -1540,10 +1541,11 @@ async function pageSauvegarde() {
       <p class="discret">Choisis le fichier <b>dossier-sante-iphone.mds</b>, puis saisis le mot de passe de publication.</p>
       <label class="btn secondaire">${ico('sauvegarde')} Choisir le fichier publié<input type="file" id="maj-pc" hidden></label></details></section>`
     : `<section class="carte"><h2>Publier vers l’iPhone</h2>
-      <p>${publieLe ? `Dernière publication le <b>${esc(dateFr(publieLe))}</b>.` : 'Jamais publié.'}${poignee && poignee.name ? ` Fichier : <b>${esc(poignee.name)}</b>.` : ''}</p>
-      <p class="discret">Crée un fichier chiffré avec toutes tes fiches, à enregistrer dans ton dossier Dropbox. Sur l’iPhone, l’app le relit avec « Mettre à jour ». La première fois, choisis l’emplacement dans Dropbox : l’app le retient pour les fois suivantes, et le lien Dropbox de l’iPhone reste valable à chaque nouvelle publication.</p>
+      <p>${publieLe ? `Dernière publication le <b>${esc(dateFr(publieLe))}</b>.` : 'Jamais publié.'}</p>
+      ${dossierPossible() ? `<p class="emplacement">${ico('sauvegarde')} ${dossierPub && dossierPub.name ? `Dossier de publication : <b>${esc(dossierPub.name)}</b>, fichier <b>dossier-sante-iphone.mds</b>` : 'Aucun dossier choisi : il te sera demandé à la première publication.'}</p>` : ''}
+      <p class="discret">Crée le fichier chiffré <b>dossier-sante-iphone.mds</b> avec toutes tes fiches. La première fois, choisis le <b>dossier</b> Dropbox où le mettre (par exemple Dropbox › Medical › Publication) : l’app le retient et remplace le fichier à chaque publication. Sur l’iPhone, l’app le relit avec « Mettre à jour », et le lien Dropbox de l’iPhone reste valable.</p>
       <div class="actions gauche"><button class="btn" id="publier">${ico('sauvegarde')} Publier maintenant</button>
-      ${window.showSaveFilePicker ? `<button class="btn secondaire" id="changer-fichier">${poignee ? 'Changer d’emplacement' : 'Choisir l’emplacement'}</button>` : ''}</div></section>`}
+      ${dossierPossible() ? `<button class="btn secondaire" id="changer-fichier">${dossierPub ? 'Changer de dossier' : 'Choisir le dossier'}</button>` : ''}</div></section>`}
     <section class="carte"><h2>Cet appareil</h2>
       <p class="discret">${consultation ? 'Mode <b>consultation</b> : les données viennent du PC, la saisie est masquée.' : 'Mode <b>saisie</b> : c’est ici que tu crées et modifies les fiches.'}</p>
       <button class="btn secondaire" id="changer-role">${consultation ? 'Passer en mode saisie' : 'Passer en mode consultation'}</button></section>
@@ -1576,17 +1578,18 @@ async function pageSauvegarde() {
       if (r.mdp !== r.mdp2) { toast('Les deux mots de passe diffèrent'); return; }
       mdp = r.mdp;
     }
-    const cible = await obtenirPoignee('dossier-sante-iphone.mds');
+    // PC : dossier choisi une fois ; ailleurs (iPhone…) : feuille de partage
+    const cible = await obtenirDossierPublication();
     if (cible === 'annule') return;
     toast('Chiffrement en cours…');
     let fichier = null;
     try {
       fichier = await creerPublication(mdp);
       sessionMdp = mdp;
-      if (cible) { await ecrirePoignee(cible, fichier); }
+      if (cible) { await ecrireDansDossier(cible, fichier); }
       else { await remettreFichier(fichier); }
       await db.definirReglage('publieLe', new Date().toISOString());
-      toast(cible ? `Publié dans ${cible.name} (${Math.max(1, Math.round(fichier.size / 1024))} Ko)` : 'Publication prête');
+      toast(cible ? `Publié : ${cible.name}\\${fichier.name} (${Math.max(1, Math.round(fichier.size / 1024))} Ko)` : 'Publication prête');
       pageSauvegarde();
     } catch (e) {
       // l'écriture directe a échoué (dossier synchronisé, fichier verrouillé…) : on explique et on propose un enregistrement classique
@@ -1602,12 +1605,8 @@ async function pageSauvegarde() {
   };
   const bc = $('#changer-fichier');
   if (bc) bc.onclick = async () => {
-    try {
-      const p = await window.showSaveFilePicker({ suggestedName: 'dossier-sante-iphone.mds', types: [{ description: 'Publication Mon dossier santé', accept: { 'application/octet-stream': ['.mds'] } }] });
-      await db.definirReglage('fichierPublication', p);
-      toast(`Les publications iront dans ${p.name}`);
-      pageSauvegarde();
-    } catch (e) { if (e.name !== 'AbortError') toast('Échec : ' + e.message); }
+    const d = await obtenirDossierPublication(true);
+    if (d && d !== 'annule') { toast(`Les publications iront dans le dossier ${d.name}`); pageSauvegarde(); }
   };
   const bcd = $('#changer-dossier');
   if (bcd) bcd.onclick = async () => {

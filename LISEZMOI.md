@@ -24,6 +24,14 @@ Ordonnances, médicaments, traitements, examens et interventions, vaccins, méde
 - **Ordonnance ↔ examen** : la fiche d'une ordonnance liste les examens qu'elle a prescrits (avec leurs résultats) et propose « Ajouter un examen lié » ; la lecture d'un compte rendu permet de choisir l'ordonnance d'origine.
 - **Rendez-vous** (menu Plus ou bouton Ajouter de l'accueil) : date, heure, médecin, lieu, motif, notes.
 
+## Publication dans un dossier (version 32)
+
+- La publication se règle maintenant par dossier, comme la sauvegarde : « Choisir le dossier » / « Changer de dossier » ouvre un sélecteur de dossier, et l'app écrit elle-même dossier-sante-iphone.mds dedans (remplacé à chaque publication). Choisir le dossier ne crée aucun fichier.
+
+## Type de fichier (version 31)
+
+- La fenêtre « Enregistrer » de la publication ne propose plus que des fichiers .mds (avant : *.mds;*.com;*.exe;*.bin, à cause du type générique déclaré).
+
 ## Publication contrôlée (version 30)
 
 - Après l'écriture de la publication (ou d'une sauvegarde), l'app vérifie que le fichier sur le disque a la bonne taille. Le message de réussite indique la taille.
