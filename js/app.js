@@ -6,7 +6,7 @@ import { creerSauvegarde, restaurerSauvegarde, remettreFichier, creerPublication
 import { extraireRenouvellement, estAnalyse, lireImage, lirePdf, extrairePropositions, nombreAnnonce, extraireEntete, devinerMoments, devinerFrequence, devinerIntervalle, distance } from './ocr.js';
 
 // Numéro de version affiché dans l'interface (à garder identique à VERSION dans sw.js)
-export const VERSION_APP = '29';
+export const VERSION_APP = '30';
 const DATE_VERSION = '05/12/2026';
 
 const vue = $('#vue');
@@ -1579,15 +1579,26 @@ async function pageSauvegarde() {
     const cible = await obtenirPoignee('dossier-sante-iphone.mds');
     if (cible === 'annule') return;
     toast('Chiffrement en cours…');
+    let fichier = null;
     try {
-      const fichier = await creerPublication(mdp);
+      fichier = await creerPublication(mdp);
       sessionMdp = mdp;
       if (cible) { await ecrirePoignee(cible, fichier); }
       else { await remettreFichier(fichier); }
       await db.definirReglage('publieLe', new Date().toISOString());
-      toast(cible ? `Publié dans ${cible.name}` : 'Publication prête');
+      toast(cible ? `Publié dans ${cible.name} (${Math.max(1, Math.round(fichier.size / 1024))} Ko)` : 'Publication prête');
       pageSauvegarde();
-    } catch (e) { toast('Échec : ' + e.message); }
+    } catch (e) {
+      // l'écriture directe a échoué (dossier synchronisé, fichier verrouillé…) : on explique et on propose un enregistrement classique
+      const d = $('#dialogue');
+      d.innerHTML = `<form method="dialog" class="boite"><h3>La publication n’a pas pu être écrite</h3>
+        <p>Le navigateur a répondu : <b>${esc(e.name && e.name !== 'Error' ? e.name + ' : ' : '')}${esc(e.message || String(e))}</b></p>
+        <p class="discret">Cela arrive quand le dossier est synchronisé (Dropbox, OneDrive) et que le fichier est en « disponible en ligne uniquement » ou verrouillé. Rends le dossier « disponible hors connexion », ou choisis un autre emplacement. En attendant, tu peux enregistrer la publication dans Téléchargements puis la déplacer dans Dropbox.</p>
+        <div class="actions"><button value="non" class="btn secondaire">Fermer</button>${fichier ? '<button type="button" class="btn" id="pub-telecharger">Enregistrer dans Téléchargements</button>' : ''}</div></form>`;
+      d.returnValue = ''; d.showModal();
+      const bt = $('#pub-telecharger', d);
+      if (bt) bt.onclick = async () => { await remettreFichier(fichier); await db.definirReglage('publieLe', new Date().toISOString()); d.close(); toast('Publication enregistrée dans Téléchargements'); pageSauvegarde(); };
+    }
   };
   const bc = $('#changer-fichier');
   if (bc) bc.onclick = async () => {
